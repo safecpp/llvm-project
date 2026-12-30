@@ -13,7 +13,8 @@
 # CPUs, 16 GB of memory, a 6 hour limit): LLVM's and Clang's test suites are
 # neither configured nor run, only the X86 target is built, and a compiler
 # cache carries object files from one run to the next. Each package is
-# checked with the two programs in safecxx-smoke/.
+# checked with the two programs in safecxx-smoke/; the Linux one in a job of
+# its own, on a newer distribution than the one it is built on.
 #
 # A first run may be stopped by the time limit before it has built
 # everything. Run it again with the same version: the files it compiled are
@@ -155,18 +156,12 @@ jobs:
           path: .ccache
           key: safecxx-ccache-${{ github.sha }}
 
-      - name: Check the package
+      # That the programs start. Compiling with them is checked by the next
+      # job: this image's C++ library is GCC 11's, which has no <format>,
+      # and std2 needs it.
+      - name: Check that the tools run
         run: |
-          smoke=.github/workflows/safecxx-smoke
           "$PACKAGE/bin/clang++" --version | grep -F "Safe C++ $VERSION"
-          "$PACKAGE/bin/clang++" -std=c++20 $smoke/hello.cpp -o hello
-          test "$(./hello)" = 42
-          # The borrow checker must reject the second program.
-          if "$PACKAGE/bin/clang++" -std=c++20 -fsyntax-only $smoke/dangling.cpp 2> errors.txt; then
-            echo "dangling.cpp compiled, but it should not"
-            exit 1
-          fi
-          grep -q "borrow" errors.txt
           "$PACKAGE/bin/clang-tidy" --version
           "$PACKAGE/bin/clangd" --version
           "$PACKAGE/bin/clang-format" --version
@@ -188,6 +183,48 @@ jobs:
             ${{ env.PACKAGE }}.tar.xz.sha256
           retention-days: 30
           compression-level: 0
+
+  # Compiles with the package on a newer distribution than the one it was
+  # built on. std2 needs a C++ library that has <format>: GCC 13's or later.
+  linux-check:
+    name: Check the Linux package
+    needs: linux
+    runs-on: ubuntu-24.04
+    env:
+      PACKAGE: safecxx-clang-${{ inputs.version }}-linux-x86_64
+    steps:
+      - name: Check out the two programs
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/workflows/safecxx-smoke
+
+      - name: Fetch the package
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+
+      # Clang uses the newest GCC it finds, so that one's C++ library must
+      # be installed whole.
+      - name: Install the C++ library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libstdc++-14-dev
+
+      - name: Check the package
+        run: |
+          sha256sum -c "$PACKAGE.tar.xz.sha256"
+          tar -xf "$PACKAGE.tar.xz"
+          smoke=.github/workflows/safecxx-smoke
+          "$PACKAGE/bin/clang++" --version | grep -F "Safe C++ $VERSION"
+          "$PACKAGE/bin/clang++" -std=c++20 $smoke/hello.cpp -o hello
+          test "$(./hello)" = 42
+          # The borrow checker must reject the second program.
+          if "$PACKAGE/bin/clang++" -std=c++20 -fsyntax-only $smoke/dangling.cpp 2> errors.txt; then
+            echo "dangling.cpp compiled, but it should not"
+            exit 1
+          fi
+          grep -q "borrow" errors.txt
 
   windows:
     name: Windows x86-64
@@ -323,7 +360,7 @@ jobs:
   # safecxx-v<version> on the commit that was built.
   release:
     name: Publish the release
-    needs: [check, linux, windows]
+    needs: [check, linux, linux-check, windows]
     if: >-
       ${{
       always() && inputs.publish

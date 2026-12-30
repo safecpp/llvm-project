@@ -153,6 +153,10 @@ Safe C++ needs C++20 or later and no other flag: `#feature on safety` in the
 source turns it on for that file. `<std2.h>` is installed with the compiler's
 own headers, so it needs no include path.
 
+The compiler uses your system's C++ standard library, and std2 needs one
+that has `<format>`: GCC 13's or later, or libc++. With an older one,
+`#include <std2.h>` stops with "'format' file not found".
+
 `import std2;` gives the same library as `#include <std2.h>` and compiles
 much faster, because std2 is parsed only once. Build the module first, with
 the language standard and the exception setting your program uses:
