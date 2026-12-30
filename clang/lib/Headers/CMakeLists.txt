@@ -14,13 +14,6 @@ set(core_files
   module.modulemap
   safecxx_compat.h
   std2.h
-  std2/core.h
-  std2/filesystem.h
-  std2/format.h
-  std2/generator.h
-  std2/interop.h
-  std2/std2.cppm
-  std2/sync.h
   stdalign.h
   stdarg.h
   __stdarg___gnuc_va_list.h
@@ -498,8 +491,21 @@ function(clang_generate_header td_option td_file out_file)
 endfunction(clang_generate_header)
 
 
+# The parts of the Safe C++ standard library that std2.h includes. They are a
+# list of their own because an install rule puts every file of a list in one
+# directory.
+set(std2_files
+  std2/core.h
+  std2/filesystem.h
+  std2/format.h
+  std2/generator.h
+  std2/interop.h
+  std2/std2.cppm
+  std2/sync.h
+  )
+
 # Copy header files from the source directory to the build directory
-foreach( f ${files} ${cxx_files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
+foreach( f ${files} ${std2_files} ${cxx_files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
            ${cuda_wrapper_utility_files} ${ppc_wrapper_files} ${openmp_wrapper_files}
            ${zos_wrapper_files} ${hlsl_files} ${llvm_libc_wrapper_files}
            ${llvm_offload_wrapper_files} ${gpu_hip_wrapper_files})
@@ -615,7 +621,7 @@ add_dependencies("clang-resource-headers"
                  "utility-resource-headers")
 
 # Core/common headers
-add_header_target("core-resource-headers" "${core_files};${cxx_files}")
+add_header_target("core-resource-headers" "${core_files};${std2_files};${cxx_files}")
 add_header_target("arm-common-resource-headers" "${arm_common_files};${arm_common_generated_files}")
 
 # Architecture/platform specific targets
@@ -656,6 +662,11 @@ set_property(GLOBAL APPEND PROPERTY CLANG_EXPORTS clang-resource-headers)
 install(
   FILES ${files} ${generated_files}
   DESTINATION ${header_install_dir}
+  COMPONENT clang-resource-headers)
+
+install(
+  FILES ${std2_files}
+  DESTINATION ${header_install_dir}/std2
   COMPONENT clang-resource-headers)
 
 install(
@@ -713,6 +724,12 @@ install(
 install(
   FILES ${core_files}
   DESTINATION ${header_install_dir}
+  EXCLUDE_FROM_ALL
+  COMPONENT core-resource-headers)
+
+install(
+  FILES ${std2_files}
+  DESTINATION ${header_install_dir}/std2
   EXCLUDE_FROM_ALL
   COMPONENT core-resource-headers)
 
