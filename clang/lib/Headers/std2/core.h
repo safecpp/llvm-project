@@ -59,7 +59,9 @@
 
 // The operating system's random numbers. <unistd.h> is the last resort: it
 // declares common words such as write and link in the global namespace.
+// Windows has no clock_gettime either: its clocks are read through <chrono>.
 #if defined(_WIN32)
+#include <chrono>
 #include <random>
 #elif defined(__linux__) || defined(__APPLE__)
 #include <sys/random.h>
@@ -3532,11 +3534,26 @@ public:
 
 namespace detail {
 
-// The reading of one of the operating system's clocks, in nanoseconds. The
-// clocks are read directly, not through <chrono>, which is among the most
-// expensive standard headers to include.
+// The reading of one of the operating system's clocks, in nanoseconds. Where
+// the system has clock_gettime the clocks are read directly, not through
+// <chrono>, which is among the most expensive standard headers to include.
 // A reading outside the nanosecond range (a wall clock set past the year
 // 2262) panics.
+#if defined(_WIN32)
+template<class Clock>
+inline std::int64_t clock_now() noexcept {
+  // The clock counts in ticks of its own length: 100 ns for the wall clock.
+  const std::int64_t ns_per_tick =
+      std::int64_t(1000000000) * Clock::period::num / Clock::period::den;
+  std::int64_t ns = 0;
+  if (__builtin_mul_overflow(static_cast<std::int64_t>(Clock::now().time_since_epoch().count()),
+                             ns_per_tick, &ns))
+    panic("clock reading out of the range of chrono::duration");
+  return ns;
+}
+inline std::int64_t steady_now() noexcept { return clock_now<std::chrono::steady_clock>(); }
+inline std::int64_t system_now() noexcept { return clock_now<std::chrono::system_clock>(); }
+#else
 inline std::int64_t clock_now(clockid_t clock) noexcept {
   timespec ts{};
   clock_gettime(clock, &ts);
@@ -3546,6 +3563,9 @@ inline std::int64_t clock_now(clockid_t clock) noexcept {
     panic("clock reading out of the range of chrono::duration");
   return ns;
 }
+inline std::int64_t steady_now() noexcept { return clock_now(CLOCK_MONOTONIC); }
+inline std::int64_t system_now() noexcept { return clock_now(CLOCK_REALTIME); }
+#endif
 
 } // namespace detail
 
@@ -3555,7 +3575,7 @@ struct steady_clock
 {
   static time_point<steady_clock> now() noexcept safe {
     unsafe {
-      return time_point<steady_clock>(duration(detail::clock_now(CLOCK_MONOTONIC)));
+      return time_point<steady_clock>(duration(detail::steady_now()));
     }
   }
 };
@@ -3566,7 +3586,7 @@ struct system_clock
 {
   static time_point<system_clock> now() noexcept safe {
     unsafe {
-      return time_point<system_clock>(duration(detail::clock_now(CLOCK_REALTIME)));
+      return time_point<system_clock>(duration(detail::system_now()));
     }
   }
 };
