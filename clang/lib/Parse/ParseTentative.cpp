@@ -839,6 +839,9 @@ bool Parser::TrySkipAttributes() {
 }
 
 bool Parser::hasLambdaLikeContinuation() {
+  // Reverting does not restore PrevTokLocation, which the Safe C++ annotators
+  // use to tell an array type '[T; N]' from a subscript.
+  llvm::SaveAndRestore SavePrevTok(PrevTokLocation);
   RevertingTentativeParsingAction TPA(*this);
   ConsumeBracket();
   if (!SkipUntil(tok::r_square, StopAtSemi | StopAtCodeCompletion))

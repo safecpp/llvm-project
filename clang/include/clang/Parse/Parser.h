@@ -2363,8 +2363,11 @@ private:
 
   bool MaybeParseMicrosoftAttributes(ParsedAttributes &Attrs) {
     bool AttrsParsed = false;
+    // With the safety feature on, '[' type-id ';' starts an array or slice
+    // type such as '[T; dyn]', which no Microsoft attribute can look like.
     if ((getLangOpts().MicrosoftExt || getLangOpts().HLSL) &&
-        Tok.is(tok::l_square)) {
+        Tok.is(tok::l_square) &&
+        !(isSafeCxxSafetyOn(Tok.getLocation()) && isSafeCxxArrayTypeAhead())) {
       ParsedAttributes AttrsWithRange(AttrFactory);
       ParseMicrosoftAttributes(AttrsWithRange);
       AttrsParsed = !AttrsWithRange.empty();
