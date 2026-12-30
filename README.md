@@ -119,8 +119,12 @@ list of limitations.
 
 ## Building
 
-You need CMake, Ninja, Python 3 and a C++ compiler that can build LLVM. Only
-Linux on x86-64 is built and tested.
+Packages for Linux and Windows on x86-64 are on the
+[releases page](https://github.com/safecpp/llvm-project/releases). The
+Windows one is much less tested: see [known limitations](#known-limitations).
+
+To build from source you need CMake, Ninja, Python 3 and a C++ compiler that
+can build LLVM. The commands below are for Linux.
 
 ```sh
 git clone --branch safecxx --depth 1 https://github.com/safecpp/llvm-project.git
@@ -221,8 +225,10 @@ The ones that matter most:
 
 - Safe code cannot throw or catch. An exception that reaches a safe function
   from the code it calls ends the program, and a panic can't be caught.
-- Linux on x86-64 is the only platform built and tested. The new types have
-  Microsoft name mangling, but nothing has been built or run on Windows.
+- Linux on x86-64 is the platform the compiler is developed and tested on.
+  Windows on x86-64 is built and released too, but is much less tested: each
+  release compiles and runs one program there, and the test suite has not
+  been run on it.
 - C++26 contracts are not available, and expansion statements
   (`template for`) are rejected where the safety feature is on.
 - Coroutines and a few other constructs the borrow checker does not follow

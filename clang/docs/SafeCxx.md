@@ -212,7 +212,9 @@ parameter, and adding an outlives constraint.
 - `mut` before a conditional expression does not reach an overloaded
   operator in one of its operands: write `(c ? mut *a : mut *b) = 1` and
   `c ? ^mut *a : ^mut *b` for boxes `a` and `b`, not `mut (c ? *a : *b) = 1`.
-- The Microsoft ABI is not supported for the new function and borrow types.
+- Windows (the Microsoft ABI) is built but much less tested than Linux: the
+  new types have Microsoft name mangling and a program using std2 compiles
+  and runs, but the test suite has not been run there.
 - C++26 contracts are not available, and reflection in this Clang reflects
   only fundamental types (`T^^` in a type stays a borrow of a borrow).
 - Expansion statements (`template for`) are errors where the safety feature
