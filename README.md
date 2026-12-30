@@ -123,7 +123,7 @@ You need CMake, Ninja, Python 3 and a C++ compiler that can build LLVM. Only
 Linux on x86-64 is built and tested.
 
 ```sh
-git clone --branch safecxx --depth 1 https://github.com/safecpp-dev/llvm-project.git
+git clone --branch safecxx --depth 1 https://github.com/safecpp/llvm-project.git
 cd llvm-project
 
 cmake -G Ninja -S llvm -B build \
