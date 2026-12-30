@@ -19,6 +19,31 @@ of its own, and four small libraries have been ported with it, but it has
 [known limitations](#known-limitations) and no stable release. Don't rely on
 it for security yet.
 
+## Why this exists, and what to expect
+
+- **It is a stepping stone from C++ to Rust.** Porting C++ to Rust often
+  stalls on the borrow checker, which rejects ways of writing code that are
+  ordinary in C++. This project lets you reshape the code while it is still
+  C++, with the same checks, until it is in a form that can be converted to
+  Rust mechanically.
+- **It finds bugs in C++ code.** Putting existing code under the checker
+  turns up dangling references, invalidated iterators and use after move,
+  whether or not you ever port it.
+- **It is not fully sound.** C++ is very large, and how its features interact
+  is close to impossible to map completely, let alone test. I have built a
+  decent test suite, and the more I prod and poke at the compiler, the more
+  unsafe code I find that it accepts. Treat a clean compile as strong
+  evidence, not as proof.
+- **There will be no standards paper from me.** This is never going to be
+  accepted by the C++ committee, so I am not going to write one. If someone
+  else wants to, feel free.
+- **It was written largely with AI.** The design is other people's work, the
+  Safe C++ proposal and Rust above all. AI was used heavily to implement
+  what they had already designed.
+- **std2 follows Rust's standard library.** That is deliberate: the point is
+  to make converting C++ to Rust easier, so the library's types and
+  interfaces line up with the ones the code will use after the port.
+
 ## What it looks like
 
 A file opts in with `#feature on safety`. A function marked `safe` can't do
