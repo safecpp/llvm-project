@@ -21,6 +21,8 @@ does, but some make a choice a person may want to change.
 
 import argparse
 import collections
+import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -28,6 +30,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 CXX_SUFFIXES = (".cpp", ".cc", ".cxx", ".c++", ".C", ".cppm", ".ixx")
 FEATURE_LINE = re.compile(r"^[ \t]*#[ \t]*feature[ \t]+on[ \t]+safety\b", re.MULTILINE)
@@ -122,44 +125,197 @@ def add_feature(path):
     return True
 
 
+def choose_fix(diagnostic):
+    """The replacements clang-tidy would apply for a diagnostic it exported.
+
+    Its own fix if it has one; otherwise the fix of a note, when exactly one
+    of its notes has a fix.
+    """
+    own = (diagnostic.get("DiagnosticMessage") or {}).get("Replacements") or []
+    if own:
+        return own
+    with_fix = [n["Replacements"] for n in diagnostic.get("Notes") or [] if n.get("Replacements")]
+    return with_fix[0] if len(with_fix) == 1 else []
+
+
+def overlap(a, b):
+    """Whether two (offset, length) edits of one file can't both be applied."""
+    (o1, l1), (o2, l2) = a, b
+    if not l1 and not l2:
+        return o1 == o2
+    if not l1:
+        return o2 < o1 < o2 + l2
+    if not l2:
+        return o1 < o2 < o1 + l1
+    return o1 < o2 + l2 and o2 < o1 + l1
+
+
+def merge_fixes(exports, root):
+    """The edits of the fixes in these export files that can be applied together.
+
+    A fix is taken whole or not at all. One that several files report (a fix
+    in a shared header) is taken once, and one that overlaps a fix already
+    taken is left for the next pass. Returns the edits by file and the number
+    of fixes taken.
+    """
+    import yaml
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    edits, taken, count = collections.defaultdict(dict), set(), 0
+    for path in exports:
+        try:
+            with open(path, encoding="utf-8") as f:
+                document = yaml.load(f, Loader=loader) or {}
+        except OSError:
+            continue
+        for diagnostic in document.get("Diagnostics") or []:
+            directory = diagnostic.get("BuildDirectory") or ""
+            fix = []
+            for r in choose_fix(diagnostic):
+                file = os.path.realpath(os.path.join(directory, r["FilePath"]))
+                fix.append((file, int(r["Offset"]), int(r["Length"]),
+                            str(r.get("ReplacementText") or "")))
+            key = frozenset(fix)
+            if not fix or key in taken:
+                continue
+            if any(os.path.commonpath([root, file]) != root for file, _, _, _ in fix):
+                continue
+            # An edit another fix already makes is shared, not a conflict.
+            fresh = [(file, offset, length, text) for file, offset, length, text in fix
+                     if edits[file].get((offset, length)) != text]
+            if any(overlap((offset, length), other)
+                   for file, offset, length, _ in fresh for other in edits[file]):
+                continue
+            for file, offset, length, text in fresh:
+                edits[file][(offset, length)] = text
+            taken.add(key)
+            count += 1
+    return edits, count
+
+
+def apply_edits(edits):
+    for file, changes in edits.items():
+        if not changes:
+            continue
+        with open(file, "rb") as f:
+            data = f.read()
+        out, at = [], 0
+        # An insertion goes before a replacement that starts where it is.
+        for (offset, length), text in sorted(changes.items(),
+                                             key=lambda c: (c[0][0], c[0][1] != 0)):
+            out += [data[at:offset], text.encode("utf-8")]
+            at = offset + length
+        out.append(data[at:])
+        with open(file, "wb") as f:
+            f.write(b"".join(out))
+
+
 class Tidy:
-    def __init__(self, tidy, build, extra, header_filter, verbose):
+    def __init__(self, tidy, build, extra, header_filter, verbose, jobs, root, inputs):
         self.tidy, self.build, self.extra = tidy, build, extra
         self.header_filter, self.verbose = header_filter, verbose
+        self.jobs, self.root = jobs, root
+        # For each file, the files it is compiled from: itself and what it
+        # includes. None when that isn't known.
+        self.inputs = inputs
+        # What each file was compiled from, by (check, file), when the check
+        # last ran on it.
+        self.seen = {}
+        self.digests = {}
         # The files clang-tidy crashed on, each with the line it ended with.
         self.crashed = {}
 
-    def run(self, check, files):
-        """One pass of a check over the files; the number of fixes applied.
+    def digest(self, path):
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return ""
+        cached = self.digests.get(path)
+        if cached and cached[0] == (stat.st_mtime_ns, stat.st_size):
+            return cached[1]
+        with open(path, "rb") as f:
+            value = hashlib.sha256(f.read()).hexdigest()
+        self.digests[path] = ((stat.st_mtime_ns, stat.st_size), value)
+        return value
 
-        The files are done one at a time, in turn: each sees the headers as
-        the files before it left them, so a fix in a shared header is applied
-        once, and a crash loses the fixes of one file only.
+    def unchanged(self, check, file, files):
+        """Whether the file is as it was when the check last ran on it.
+
+        clang-tidy finds the same in the same text, so such a run would apply
+        what the last one left: nothing. A run that applied fixes changed the
+        text, so its file is run again.
         """
-        applied = 0
+        inputs = self.inputs.get(file)
+        if inputs is None:
+            inputs = files
+        state = hashlib.sha256("".join(self.digest(f) for f in inputs).encode()).hexdigest()
+        if self.seen.get((check, file)) == state:
+            return True
+        self.seen[(check, file)] = state
+        return False
+
+    def command(self, check, file, flags):
+        # The compiler stops at 20 errors unless told otherwise, and an error
+        # past the ones it reports gets no fix.
+        command = [self.tidy, f"-checks=-*,{check}", "--extra-arg=-ferror-limit=0"] + flags
+        if self.header_filter:
+            command.append("-header-filter=" + self.header_filter)
+        if self.extra is None:
+            command += ["-p", self.build]
+        command.append(file)
+        if self.extra is not None:
+            command += ["--"] + self.extra
+        return command
+
+    def invoke(self, check, file, flags):
+        result = subprocess.run(self.command(check, file, flags), capture_output=True, text=True,
+                                errors="replace")
+        if self.verbose:
+            sys.stderr.write(result.stdout + result.stderr)
+        if result.returncode < 0 or "PLEASE submit a bug report" in result.stderr:
+            last = result.stderr.strip().splitlines()[-1:] or ["no output"]
+            self.crashed[file] = f"status {result.returncode}: {last[0]}"
+        return result.stdout + result.stderr
+
+    def run(self, check, files):
+        """One pass of a check; the number of fixes applied and of files run."""
+        if self.jobs > 1:
+            return self.run_together(check, files)
+        # The files are done one at a time, in turn: each sees the headers as
+        # the files before it left them, so a fix in a shared header is
+        # applied once, and a crash loses the fixes of one file only.
+        applied = ran = 0
         for file in files:
-            command = [self.tidy, f"-checks=-*,{check}", "-fix-errors", "-fix-notes"]
-            if self.header_filter:
-                command.append("-header-filter=" + self.header_filter)
-            if self.extra is None:
-                command += ["-p", self.build]
-            command.append(file)
-            if self.extra is not None:
-                command += ["--"] + self.extra
-            result = subprocess.run(command, capture_output=True, text=True, errors="replace")
-            if self.verbose:
-                sys.stderr.write(result.stdout + result.stderr)
-            if result.returncode < 0 or "PLEASE submit a bug report" in result.stderr:
-                last = result.stderr.strip().splitlines()[-1:] or ["no output"]
-                self.crashed[file] = f"status {result.returncode}: {last[0]}"
-            applied += sum(int(m.group(1)) for m in APPLIED.finditer(result.stdout + result.stderr))
-        return applied
+            if self.unchanged(check, file, files):
+                continue
+            ran += 1
+            output = self.invoke(check, file, ["-fix-errors", "-fix-notes"])
+            applied += sum(int(m.group(1)) for m in APPLIED.finditer(output))
+        return applied, ran
+
+    def run_together(self, check, files):
+        """A pass with several clang-tidy processes at once.
+
+        None of them changes a file: each writes the fixes it would make, and
+        the fixes of all of them are applied together afterwards.
+        """
+        todo = [f for f in files if not self.unchanged(check, f, files)]
+        if not todo:
+            return 0, 0
+        with tempfile.TemporaryDirectory() as work:
+            exports = [os.path.join(work, f"{i}.yaml") for i in range(len(todo))]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=self.jobs) as pool:
+                list(pool.map(lambda job: self.invoke(check, job[0], ["--export-fixes=" + job[1]]),
+                              zip(todo, exports)))
+            edits, count = merge_fixes(exports, self.root)
+        apply_edits(edits)
+        return count, len(todo)
 
     def until_stable(self, check, files, max_passes, label):
         total = 0
         for number in range(1, max_passes + 1):
-            applied = self.run(check, files)
-            print(f"  {label}, pass {number}: {applied} fixes applied", flush=True)
+            applied, ran = self.run(check, files)
+            print(f"  {label}, pass {number}: {applied} fixes applied ({ran} files run)",
+                  flush=True)
             total += applied
             if not applied:
                 return total
@@ -168,8 +324,8 @@ class Tidy:
         return total
 
 
-def check_command(entry, compiler):
-    """The entry's command, changed to check the file and nothing else."""
+def base_command(entry, compiler):
+    """The entry's command without what names an output or a dependency file."""
     args = entry.get("arguments") or shlex.split(entry["command"])
     out = [compiler]
     skip = 0
@@ -182,16 +338,44 @@ def check_command(entry, compiler):
             pass
         else:
             out.append(arg)
-    return out + ["-fsyntax-only", "-w", "-ferror-limit=0", "-fno-color-diagnostics"]
+    return out
 
 
-def remaining_errors(jobs, root):
-    """Compile each (command, directory); the errors by file and by message."""
-    seen, by_file, by_kind = set(), collections.Counter(), collections.Counter()
-    for command, directory in jobs:
-        result = subprocess.run(command, cwd=directory, capture_output=True, text=True,
+def included(job):
+    """The files a (command, directory, file) is compiled from, or None.
+
+    The compiler lists them with -MM, which leaves out the system's headers.
+    """
+    command, directory, file = job
+    try:
+        result = subprocess.run(command + ["-MM"], cwd=directory, capture_output=True, text=True,
                                 errors="replace")
-        for line in result.stderr.splitlines():
+    except OSError:
+        return file, None
+    if result.returncode != 0 or ":" not in result.stdout:
+        return file, None
+    # A make rule: 'target: file file \' over several lines, with a space in
+    # a name written '\ '.
+    names = result.stdout.split(":", 1)[1].replace("\\\n", " ").replace("\\ ", "\0").split()
+    inputs = {os.path.realpath(os.path.join(directory, n.replace("\0", " "))) for n in names}
+    return file, sorted(inputs | {file})
+
+
+CHECK_FLAGS = ["-fsyntax-only", "-w", "-ferror-limit=0", "-fno-color-diagnostics"]
+
+
+def remaining_errors(jobs, root, workers):
+    """Compile each (command, directory, file); the errors by file and by message."""
+    seen, by_file, by_kind = set(), collections.Counter(), collections.Counter()
+
+    def compile_one(job):
+        return job[1], subprocess.run(job[0] + CHECK_FLAGS, cwd=job[1], capture_output=True,
+                                      text=True, errors="replace").stderr
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        outputs = list(pool.map(compile_one, jobs))
+    for directory, stderr in outputs:
+        for line in stderr.splitlines():
             match = ERROR_LINE.match(line)
             if not match:
                 continue
@@ -229,12 +413,15 @@ def main():
                         help="leave out stages 2 and 3: convert parameters, mark nothing 'safe'")
     parser.add_argument("--no-headers", action="store_true",
                         help="don't report or fix what clang-tidy finds in headers")
-    parser.add_argument("--max-passes", type=int, default=12, metavar="N",
+    parser.add_argument("--max-passes", type=int, default=30, metavar="N",
                         help="give up on a stage after N passes that each applied fixes")
     parser.add_argument("--allow-dirty", action="store_true",
                         help="run although git says some of the files have uncommitted changes")
     parser.add_argument("--no-check", action="store_true",
                         help="don't compile the files afterwards to list what is left")
+    parser.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
+                        help="run N clang-tidy processes at once. A pass is faster and a stage "
+                        "takes more passes; needs the Python module yaml (PyYAML)")
     parser.add_argument("--json", metavar="FILE", help="also write the result as JSON")
     parser.add_argument("-v", "--verbose", action="store_true", help="show clang-tidy's output")
     args = parser.parse_args(argv)
@@ -270,7 +457,15 @@ def main():
         if not files:
             fail(f"no C++ files under {root} in {database}")
 
+    args.jobs = max(1, args.jobs)
+    if args.jobs > 1:
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            fail("-j needs the Python module yaml, to read the fixes clang-tidy writes; install "
+                 "PyYAML, or run without -j")
     tidy = find_tidy(args.tidy)
+    compiler = find_compiler(args.clang, tidy)
     if not args.allow_dirty:
         changed = uncommitted(files)
         if changed:
@@ -288,13 +483,26 @@ def main():
         print(f"  {len(without)} files have no '#feature on safety' and aren't changed"
               + ("" if args.add_feature else "; --add-feature adds it"), flush=True)
 
+    # What each file is compiled from, so that a pass can leave out the files
+    # nothing has changed for.
+    jobs, inputs = [], {}
+    if compiler:
+        if extra is not None:
+            jobs = [([compiler] + extra + [f], os.getcwd(), f) for f in files]
+        else:
+            jobs = [(base_command(entries[f], compiler), entries[f]["directory"], f)
+                    for f in files]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            inputs = dict(pool.map(included, jobs))
+
     header_filter = None if args.no_headers else "^" + re.escape(root + os.sep)
-    runner = Tidy(tidy, args.build, extra, header_filter, args.verbose)
+    runner = Tidy(tidy, args.build, extra, header_filter, args.verbose, args.jobs, root, inputs)
     stages = {"parameters to borrows":
               runner.until_stable(BORROW, files, args.max_passes, "1. parameters to borrows")}
     if not args.no_mark_safe:
-        stages["mark safe"] = runner.run(MARK, files)
-        print(f"  2. mark functions safe: {stages['mark safe']} fixes applied", flush=True)
+        stages["mark safe"], ran = runner.run(MARK, files)
+        print(f"  2. mark functions safe: {stages['mark safe']} fixes applied ({ran} files run)",
+              flush=True)
         stages["compiler fix-its"] = runner.until_stable(
             BORROW, files, args.max_passes, "3. compiler fix-its")
     total = sum(stages.values())
@@ -309,17 +517,12 @@ def main():
               "missing; please report it")
         for name, why in result["clang_tidy_crashed"].items():
             print(f"    {name}: {why}")
-    compiler = None if args.no_check else find_compiler(args.clang, tidy)
-    if not args.no_check and not compiler:
+    if args.no_check:
+        pass
+    elif not compiler:
         print("\n  what is left wasn't checked: no clang++ next to clang-tidy; --clang names one")
-    if compiler:
-        if extra is not None:
-            jobs = [([compiler] + extra + ["-fsyntax-only", "-w", "-ferror-limit=0",
-                                           "-fno-color-diagnostics", f], os.getcwd())
-                    for f in files]
-        else:
-            jobs = [(check_command(entries[f], compiler), entries[f]["directory"]) for f in files]
-        by_file, by_kind = remaining_errors(jobs, root)
+    else:
+        by_file, by_kind = remaining_errors(jobs, root, os.cpu_count() or 1)
         left = sum(by_file.values())
         result["errors_left"] = left
         result["errors_by_file"] = dict(by_file.most_common())

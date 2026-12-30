@@ -19,23 +19,24 @@ It rewrites the files in place and prints:
 ```
 Safe C++ migration of 39 files under /home/me/project
 
-  1. parameters to borrows, pass 1: 575 fixes applied
-  1. parameters to borrows, pass 2: 163 fixes applied
-  ...
-  2. mark functions safe: 991 fixes applied
-  3. compiler fix-its, pass 1: 258 fixes applied
-  3. compiler fix-its, pass 2: 122 fixes applied
-  ...
+  1. parameters to borrows, pass 1: 1111 fixes applied (39 files run)
+  1. parameters to borrows, pass 2: 132 fixes applied (38 files run)
+  1. parameters to borrows, pass 3: 5 fixes applied (26 files run)
+  1. parameters to borrows, pass 4: 0 fixes applied (4 files run)
+  2. mark functions safe: 1104 fixes applied (39 files run)
+  3. compiler fix-its, pass 1: 2487 fixes applied (39 files run)
+  3. compiler fix-its, pass 2: 5 fixes applied (36 files run)
+  3. compiler fix-its, pass 3: 0 fixes applied (2 files run)
 
-  2435 fixes applied in all
+  4844 fixes applied in all
 
-  left for a person: 2526 errors in 49 files
-      796  dereferencing a pointer is unsafe in a safe context
-      587  calling '...', which is not '...', is unsafe in a safe context
+  left for a person: 830 errors in 49 files
+      278  dereferencing a pointer is unsafe in a safe context
+      227  calling '...', which is not '...', is unsafe in a safe context
       ...
 
   files with the most errors
-      654  db/version_set.cc
+      240  db/version_set.cc
       ...
 ```
 
@@ -65,7 +66,31 @@ then can its parameter be rewritten.
 
 clang-tidy runs on one file at a time, in turn. Each file sees the headers as
 the files before it left them, so a fix in a shared header is applied once.
-That makes a pass take about as long as compiling the project on one core.
+A pass leaves out the files that nothing has changed for: a file is run again
+only when it, or a header it includes, is not as it was when the check last
+ran on it. The first pass of a stage takes about as long as compiling the
+project on one core, and the later ones much less.
+
+## Running it faster: `-j`
+
+```sh
+python3 safecxx_migrate.py -p build -j 16
+```
+
+With `-j N`, N clang-tidy processes run at once. None of them changes a
+file: each writes the fixes it would make, and the script applies the fixes
+of all of them together. A fix is applied whole or not at all, one that
+several files report is applied once, and one that overlaps a fix already
+taken waits for the next pass. It needs the Python module `yaml` (PyYAML).
+
+On leveldb (39 files, 16 cores) the run takes 27 seconds with `-j 16` and
+3 minutes 46 seconds without. The two results aren't the same text: where
+two fixes can't both be applied, the order decides which one is, so a few
+lines differ (40 of leveldb's). Both are complete, with about the same
+number of errors left (827 and 830).
+
+The count of fixes differs too. Without `-j` it is clang-tidy's count, of
+single edits; with `-j` it is the number of diagnostics fixed.
 
 Only code with `#feature on safety` is changed. `--add-feature` first adds
 the directive to the source files that lack it, after their last `#include`.
@@ -81,7 +106,8 @@ include it are ready, which is a person's decision.
 | `--add-feature` | Add `#feature on safety` to the source files that lack it |
 | `--no-mark-safe` | Stage 1 only: convert parameters and mark nothing `safe` |
 | `--no-headers` | Don't report or fix what clang-tidy finds in headers |
-| `--max-passes N` | Give up on a stage after N passes that each applied fixes. Default: 12 |
+| `-j N` | Run N clang-tidy processes at once. Needs PyYAML |
+| `--max-passes N` | Give up on a stage after N passes that each applied fixes. Default: 30 |
 | `--no-check` | Leave out stage 4 |
 | `--allow-dirty` | Run although git says some of the files have uncommitted changes |
 | `--json FILE` | Also write the counts as JSON |
