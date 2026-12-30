@@ -7,32 +7,36 @@
 # files from one run to the next. The package is checked by compiling and
 # running a small Safe C++ program with it.
 #
-# A push to the safecxx branch builds the package and keeps it as a workflow
-# artifact. A tag named safecxx-v* also publishes it as a GitHub release.
+# It runs only when started by hand: Actions -> Safe C++ Linux release -> Run
+# workflow, on the branch to release, with a version number. It builds that
+# branch, tags the commit safecxx-v<version> and publishes the package as a
+# GitHub release of that name. The version is also what 'clang --version'
+# prints.
+#
+# A first run may be stopped by the time limit before it has built
+# everything. Run it again with the same version: the files it compiled are
+# kept, and no release is made until a run finishes.
 
-name: Safe C++ Linux package
+name: Safe C++ Linux release
 
 on:
-  push:
-    branches:
-      - safecxx
-    tags:
-      - 'safecxx-v*'
-    paths:
-      - 'clang/**'
-      - 'clang-tools-extra/**'
-      - 'llvm/**'
-      - 'cmake/**'
-      - 'third-party/**'
-      - '.github/workflows/safecxx-linux.yml'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, for example 0.1.0'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark the release as a pre-release'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: safecxx-linux-${{ github.ref }}
-  cancel-in-progress: true
+  group: safecxx-linux-release
+  cancel-in-progress: false
 
 jobs:
   package:
@@ -42,12 +46,27 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     permissions:
-      contents: write   # to publish a release for a tag
+      contents: write   # to create the tag and the release
     env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 2G
       CCACHE_COMPRESS: 'true'
     steps:
+      # Before the hours of building, not after them.
+      - name: Check the version
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::'$VERSION' is not a version such as 0.1.0 or 0.1.0-rc1"
+            exit 1
+          fi
+          if gh release view "safecxx-v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::release safecxx-v$VERSION exists already"
+            exit 1
+          fi
+          echo "PACKAGE=safecxx-clang-$VERSION-linux-x86_64" >> "$GITHUB_ENV"
+
       - name: Check out
         uses: actions/checkout@v4
         with:
@@ -66,15 +85,6 @@ jobs:
           restore-keys: |
             safecxx-ccache-
 
-      - name: Name the package
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            version="${GITHUB_REF_NAME#safecxx-v}"
-          else
-            version="$(date -u +%Y%m%d)-${GITHUB_SHA::9}"
-          fi
-          echo "PACKAGE=safecxx-clang-$version-linux-x86_64" >> "$GITHUB_ENV"
-
       - name: Configure
         run: |
           cmake -G Ninja -S llvm -B build \
@@ -82,6 +92,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_INSTALL_PREFIX="$PWD/$PACKAGE" \
+            -DCLANG_VENDOR="Safe C++ $VERSION" \
             -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" \
             -DLLVM_TARGETS_TO_BUILD=X86 \
             -DLLVM_ENABLE_ASSERTIONS=OFF \
@@ -151,6 +162,7 @@ jobs:
             exit 1
           fi
           grep -q "borrow" smoke/errors.txt
+          "$PACKAGE/bin/clang++" --version | grep -F "Safe C++ $VERSION"
           "$PACKAGE/bin/clang-tidy" --version
           "$PACKAGE/bin/clangd" --version
           "$PACKAGE/bin/clang-format" --version
@@ -173,13 +185,15 @@ jobs:
           retention-days: 30
           compression-level: 0
 
-      - name: Publish a release
-        if: github.ref_type == 'tag'
+      # Creates the tag safecxx-v<version> on the commit that was built.
+      - name: Publish the release
         env:
-          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease && '--prerelease' || '' }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "safecxx-v$VERSION" \
             "$PACKAGE.tar.xz" "$PACKAGE.tar.xz.sha256" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Safe C++ ${GITHUB_REF_NAME#safecxx-v}" \
-            --notes "Safe C++ compiler, clangd, clang-tidy and clang-format for Linux x86-64. Unpack the archive and run bin/clang++."
+            --target "$GITHUB_SHA" \
+            --title "Safe C++ $VERSION" \
+            --notes "Safe C++ compiler, clangd, clang-tidy and clang-format for Linux x86-64. Unpack the archive and run bin/clang++." \
+            $PRERELEASE
