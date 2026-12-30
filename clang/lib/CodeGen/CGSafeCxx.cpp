@@ -662,9 +662,14 @@ void CodeGenFunction::EmitSafeCxxDivChecks(llvm::Value *LHS, llvm::Value *RHS,
   if (const auto *LHSConst = dyn_cast<llvm::ConstantInt>(LHS);
       LHSConst && LHSConst->getValue() != Min)
     return;
-  Check(Builder.CreateOr(
-            Builder.CreateICmpNE(LHS, llvm::ConstantInt::get(OpTy, Min)),
-            Builder.CreateICmpNE(RHS, llvm::Constant::getAllOnesValue(OpTy))),
+  // Separate statements: the order in which a compiler evaluates the
+  // arguments of a call is unspecified, and the order of the instructions
+  // must not depend on the compiler that built this one.
+  llvm::Value *LHSNotMin =
+      Builder.CreateICmpNE(LHS, llvm::ConstantInt::get(OpTy, Min));
+  llvm::Value *RHSNotMinusOne =
+      Builder.CreateICmpNE(RHS, llvm::Constant::getAllOnesValue(OpTy));
+  Check(Builder.CreateOr(LHSNotMin, RHSNotMinusOne),
         "cannot divide " + TyName + " " +
             llvm::toString(Min, 10, /*Signed=*/true) + " by -1");
 }

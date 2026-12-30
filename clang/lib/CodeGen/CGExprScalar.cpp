@@ -5526,10 +5526,11 @@ Value *ScalarExprEmitter::EmitCompare(const BinaryOperator *E,
       Result = Builder.CreateICmp(UICmpOpc, LPtr, RPtr, "cmp");
     } else if (E->getOpcode() == BO_EQ || E->getOpcode() == BO_NE) {
       Value *SamePtr = Builder.CreateICmpEQ(LPtr, RPtr, "slice.ptr.eq");
-      Value *SameLen =
-          Builder.CreateICmpEQ(Builder.CreateExtractValue(LHS, 1),
-                               Builder.CreateExtractValue(RHS, 1),
-                               "slice.len.eq");
+      // Separate statements, so that the order of the instructions does not
+      // depend on the order in which the host compiler evaluates arguments.
+      Value *LLen = Builder.CreateExtractValue(LHS, 1);
+      Value *RLen = Builder.CreateExtractValue(RHS, 1);
+      Value *SameLen = Builder.CreateICmpEQ(LLen, RLen, "slice.len.eq");
       Result = Builder.CreateAnd(SamePtr, SameLen, "slice.eq");
       if (E->getOpcode() == BO_NE)
         Result = Builder.CreateNot(Result, "slice.ne");
