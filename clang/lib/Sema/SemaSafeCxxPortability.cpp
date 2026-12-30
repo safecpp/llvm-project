@@ -92,6 +92,21 @@ bool usesTemplateTypeOperation(const Stmt *St) {
   return false;
 }
 
+/// The number of lines a range of source text takes.
+unsigned lineCount(const SourceManager &SM, SourceRange R) {
+  if (R.isInvalid())
+    return 0;
+  unsigned First = SM.getExpansionLineNumber(R.getBegin());
+  unsigned Last = SM.getExpansionLineNumber(R.getEnd());
+  return Last >= First ? Last - First + 1 : 1;
+}
+
+/// A lambda's call operator is counted with the function it is written in.
+bool isLambdaMethod(const FunctionDecl *FD) {
+  const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+  return MD && MD->getParent()->isLambda();
+}
+
 class RustPortabilityChecker
     : public RecursiveASTVisitor<RustPortabilityChecker> {
   using Base = RecursiveASTVisitor<RustPortabilityChecker>;
@@ -110,12 +125,26 @@ public:
   llvm::SetVector<const VarDecl *> Globals;
   llvm::DenseMap<const Decl *, SmallVector<Finding, 2>> Findings;
 
+  /// For the report's measure of how much code is checked: the functions
+  /// defined in the translation unit's own code without the safety feature,
+  /// and the unsafe blocks of each function with it, by canonical
+  /// declaration. A block inside another is part of the outer one.
+  struct UnsafeCount {
+    unsigned Blocks = 0;
+    unsigned Lines = 0;
+  };
+  llvm::SetVector<const FunctionDecl *> UncheckedFunctions;
+  llvm::DenseMap<const FunctionDecl *, UnsafeCount> UnsafeBlocks;
+
 private:
   Sema &S;
   bool Diagnose;
   bool Collect;
   /// The innermost function or class whose declaration is being walked.
   const Decl *Owner = nullptr;
+  /// The innermost function being walked that is not a lambda's.
+  const FunctionDecl *CountedFunction = nullptr;
+  unsigned UnsafeDepth = 0;
 
   bool isChecked(SourceLocation Loc) const {
     return Loc.isValid() && !S.getSourceManager().isInSystemHeader(Loc) &&
@@ -182,8 +211,28 @@ public:
     const Decl *Saved = Owner;
     if (const Decl *O = ownerOf(D))
       Owner = O;
+    const FunctionDecl *SavedFunction = CountedFunction;
+    const Decl *Templated = D;
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+      Templated = FTD->getTemplatedDecl();
+    if (const auto *FD = dyn_cast<FunctionDecl>(Templated);
+        FD && !isLambdaMethod(FD))
+      CountedFunction = FD->getCanonicalDecl();
     bool Result = Base::TraverseDecl(D);
     Owner = Saved;
+    CountedFunction = SavedFunction;
+    return Result;
+  }
+
+  bool TraverseUnsafeStmt(UnsafeStmt *U, DataRecursionQueue * = nullptr) {
+    if (Collect && CountedFunction && UnsafeDepth == 0) {
+      UnsafeCount &Count = UnsafeBlocks[CountedFunction];
+      ++Count.Blocks;
+      Count.Lines += lineCount(S.getSourceManager(), U->getSourceRange());
+    }
+    ++UnsafeDepth;
+    bool Result = Base::TraverseUnsafeStmt(U);
+    --UnsafeDepth;
     return Result;
   }
 
@@ -212,6 +261,11 @@ public:
           cast<CXXMethodDecl>(FD)->getParent()->isLambda()) &&
         !isSafeCxxInterface(dyn_cast<Decl>(FD->getDeclContext())))
       Functions.insert(FD->getCanonicalDecl());
+    if (Collect && FD->doesThisDeclarationHaveABody() && !FD->isDefaulted() &&
+        !isLambdaMethod(FD) && FD->getLocation().isValid() &&
+        !S.getSourceManager().isInSystemHeader(FD->getLocation()) &&
+        !S.isSafeCxxSafetyOn(FD->getLocation()))
+      UncheckedFunctions.insert(FD);
     // A user-defined relocation is reported where its body is.
     if (FD->getOverloadedOperator() == OO_Rel &&
         FD->doesThisDeclarationHaveABody() && !FD->isDefaulted() &&
@@ -671,6 +725,14 @@ public:
       J.attribute("impl", true);
     J.attribute("safe", FPT && FPT->isSafe());
     J.attribute("defined", FD->isThisDeclarationADefinition());
+    // How much of the function the compiler checks: its length, and the
+    // unsafe blocks in it.
+    if (FD->doesThisDeclarationHaveABody())
+      J.attribute("lines", lineCount(SM, FD->getSourceRange()));
+    RustPortabilityChecker::UnsafeCount Unsafe =
+        Checker.UnsafeBlocks.lookup(Canon);
+    J.attribute("unsafe_blocks", Unsafe.Blocks);
+    J.attribute("unsafe_lines", Unsafe.Lines);
     J.attribute("portable", !hasFindings(Canon));
     writeFindings(Canon);
 
@@ -884,8 +946,10 @@ public:
       if (const Expr *Step = boundedCounterStep(FS))
         LoopCounters.insert(Step);
     const auto *E = dyn_cast<Expr>(St);
-    if (E && !E->isTypeDependent() && !E->isValueDependent() &&
-        !LoopCounters.count(E->IgnoreParens()) &&
+    // Some expressions have no type: the written form of a braced list, for
+    // one.
+    if (E && !E->getType().isNull() && !E->isTypeDependent() &&
+        !E->isValueDependent() && !LoopCounters.count(E->IgnoreParens()) &&
         !(E->getType()->isIntegerType() && E->isIntegerConstantExpr(Ctx))) {
       auto Unsigned = [&](QualType T) {
         return T->isUnsignedIntegerType() && !T->isBooleanType() &&
@@ -1046,6 +1110,16 @@ public:
     J.objectEnd();
   }
 
+  /// A function defined in code without the safety feature: nothing in it is
+  /// checked.
+  void writeUncheckedFunction(const FunctionDecl *FD) {
+    J.objectBegin();
+    J.attribute("name", FD->getQualifiedNameAsString());
+    J.attribute("location", location(FD->getLocation()));
+    J.attribute("lines", lineCount(SM, FD->getSourceRange()));
+    J.objectEnd();
+  }
+
   void write() {
     J.objectBegin();
     J.attribute("version", 1);
@@ -1065,6 +1139,12 @@ public:
     J.arrayBegin();
     for (const VarDecl *VD : Checker.Globals)
       writeGlobal(VD);
+    J.arrayEnd();
+    J.attributeEnd();
+    J.attributeBegin("unchecked_functions");
+    J.arrayBegin();
+    for (const FunctionDecl *FD : Checker.UncheckedFunctions)
+      writeUncheckedFunction(FD);
     J.arrayEnd();
     J.attributeEnd();
     J.objectEnd();
