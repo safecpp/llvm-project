@@ -1,0 +1,355 @@
+# Builds the Safe C++ compiler and its tools for Linux and Windows on x86-64,
+# packs each into an archive that can be unpacked and used anywhere, and
+# publishes them as one GitHub release.
+#
+# It runs only when started by hand: Actions -> Safe C++ release -> Run
+# workflow, on the branch to release, with a version number. Each platform is
+# a job of its own, on its own runner and with its own time limit. When the
+# chosen ones have passed, the commit is tagged safecxx-v<version> and their
+# packages are published as the release of that name. The version is also
+# what 'clang --version' prints.
+#
+# The jobs are sized for GitHub's free runners for public repositories (4
+# CPUs, 16 GB of memory, a 6 hour limit): LLVM's and Clang's test suites are
+# neither configured nor run, only the X86 target is built, and a compiler
+# cache carries object files from one run to the next. Each package is
+# checked with the two programs in safecxx-smoke/.
+#
+# A first run may be stopped by the time limit before it has built
+# everything. Run it again with the same version: the files it compiled are
+# kept, and no release is made until a run finishes.
+#
+# To try a platform without releasing anything, choose it alone and clear
+# "Publish the release". Its package is kept as an artifact of the run.
+
+name: Safe C++ release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, for example 0.1.0'
+        required: true
+        type: string
+      platforms:
+        description: 'Platforms to build'
+        type: choice
+        options:
+          - linux and windows
+          - linux
+          - windows
+        default: linux and windows
+      publish:
+        description: 'Publish the release (clear it to only build and check)'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark the release as a pre-release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safecxx-release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  # Before the hours of building, not after them.
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH: ${{ inputs.publish }}
+    steps:
+      - name: Check the version
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::'$VERSION' is not a version such as 0.1.0 or 0.1.0-rc1"
+            exit 1
+          fi
+          if [ "$PUBLISH" = true ] &&
+             gh release view "safecxx-v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::release safecxx-v$VERSION exists already"
+            exit 1
+          fi
+
+  linux:
+    name: Linux x86-64
+    needs: check
+    if: contains(inputs.platforms, 'linux')
+    # The oldest runner image, so that the binaries run on distributions with
+    # an older C library. The C++ runtime is linked statically.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      PACKAGE: safecxx-clang-${{ inputs.version }}-linux-x86_64
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPRESS: 'true'
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache lld
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: safecxx-ccache-${{ github.sha }}
+          restore-keys: |
+            safecxx-ccache-
+
+      - name: Configure
+        run: |
+          cmake -G Ninja -S llvm -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_INSTALL_PREFIX="$PWD/$PACKAGE" \
+            -DCLANG_VENDOR="Safe C++ $VERSION" \
+            -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" \
+            -DLLVM_TARGETS_TO_BUILD=X86 \
+            -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DLLVM_ENABLE_LLD=ON \
+            -DLLVM_STATIC_LINK_CXX_STDLIB=ON \
+            -DLLVM_PARALLEL_LINK_JOBS=2 \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_DOCS=OFF \
+            -DCLANG_INCLUDE_TESTS=OFF \
+            -DCLANG_INCLUDE_DOCS=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            -DCLANG_TIDY_ENABLE_STATIC_ANALYZER=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_LIBEDIT=OFF \
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;clangd;clang-tidy;clang-format"
+
+      # The build is stopped before the job's own limit, so that the cache is
+      # still saved: a run that is stopped has compiled most of the files, and
+      # the next run starts from them.
+      - name: Build and install
+        timeout-minutes: 320
+        run: |
+          ccache --zero-stats
+          ninja -C build install-distribution-stripped
+          ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: safecxx-ccache-${{ github.sha }}
+
+      - name: Check the package
+        run: |
+          smoke=.github/workflows/safecxx-smoke
+          "$PACKAGE/bin/clang++" --version | grep -F "Safe C++ $VERSION"
+          "$PACKAGE/bin/clang++" -std=c++20 $smoke/hello.cpp -o hello
+          test "$(./hello)" = 42
+          # The borrow checker must reject the second program.
+          if "$PACKAGE/bin/clang++" -std=c++20 -fsyntax-only $smoke/dangling.cpp 2> errors.txt; then
+            echo "dangling.cpp compiled, but it should not"
+            exit 1
+          fi
+          grep -q "borrow" errors.txt
+          "$PACKAGE/bin/clang-tidy" --version
+          "$PACKAGE/bin/clangd" --version
+          "$PACKAGE/bin/clang-format" --version
+
+      - name: Pack
+        run: |
+          cp LICENSE.TXT "$PACKAGE/LICENSE.TXT"
+          cp README.md "$PACKAGE/README.md"
+          tar -cf - "$PACKAGE" | xz -T0 -6 > "$PACKAGE.tar.xz"
+          sha256sum "$PACKAGE.tar.xz" > "$PACKAGE.tar.xz.sha256"
+          ls -lh "$PACKAGE.tar.xz"
+
+      - name: Keep the package as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: |
+            ${{ env.PACKAGE }}.tar.xz
+            ${{ env.PACKAGE }}.tar.xz.sha256
+          retention-days: 30
+          compression-level: 0
+
+  windows:
+    name: Windows x86-64
+    needs: check
+    if: contains(inputs.platforms, 'windows')
+    runs-on: windows-2022
+    timeout-minutes: 350
+    env:
+      PACKAGE: safecxx-clang-${{ inputs.version }}-windows-x86_64
+      SCCACHE_DIR: ${{ github.workspace }}\.sccache
+      SCCACHE_CACHE_SIZE: 2G
+    steps:
+      # LLVM has paths longer than Windows allows by default.
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build tools
+        run: choco install -y --no-progress ninja sccache
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .sccache
+          key: safecxx-sccache-windows-${{ github.sha }}
+          restore-keys: |
+            safecxx-sccache-windows-
+
+      # The compiler is the clang-cl that the runner has, with Microsoft's
+      # headers and libraries, which vcvars64.bat puts in the environment of
+      # each step that compiles. The C runtime is linked statically, so the
+      # package needs nothing installed beside it.
+      - name: Configure
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja -S llvm -B build ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=clang-cl ^
+            -DCMAKE_CXX_COMPILER=clang-cl ^
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
+            -DCMAKE_INSTALL_PREFIX="%CD%\%PACKAGE%" ^
+            -DCLANG_VENDOR="Safe C++ %VERSION%" ^
+            -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" ^
+            -DLLVM_TARGETS_TO_BUILD=X86 ^
+            -DLLVM_ENABLE_ASSERTIONS=OFF ^
+            -DLLVM_ENABLE_LLD=ON ^
+            -DLLVM_PARALLEL_LINK_JOBS=2 ^
+            -DLLVM_INCLUDE_TESTS=OFF ^
+            -DLLVM_INCLUDE_BENCHMARKS=OFF ^
+            -DLLVM_INCLUDE_EXAMPLES=OFF ^
+            -DLLVM_INCLUDE_DOCS=OFF ^
+            -DCLANG_INCLUDE_TESTS=OFF ^
+            -DCLANG_INCLUDE_DOCS=OFF ^
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF ^
+            -DCLANG_TIDY_ENABLE_STATIC_ANALYZER=OFF ^
+            -DLLVM_ENABLE_ZLIB=OFF ^
+            -DLLVM_ENABLE_ZSTD=OFF ^
+            -DLLVM_ENABLE_LIBXML2=OFF ^
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;clangd;clang-tidy;clang-format" || exit /b 1
+
+      # Stopped before the job's own limit, as on Linux.
+      - name: Build and install
+        shell: cmd
+        timeout-minutes: 320
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          sccache --zero-stats
+          ninja -C build install-distribution || exit /b 1
+          sccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .sccache
+          key: safecxx-sccache-windows-${{ github.sha }}
+
+      # Packed and kept before it is checked, so that a package that fails
+      # the check can still be downloaded and looked at.
+      - name: Pack
+        shell: bash
+        run: |
+          cp LICENSE.TXT "$PACKAGE/LICENSE.TXT"
+          cp README.md "$PACKAGE/README.md"
+          7z a -tzip -bso0 "$PACKAGE.zip" "$PACKAGE"
+          sha256sum "$PACKAGE.zip" > "$PACKAGE.zip.sha256"
+          ls -lh "$PACKAGE.zip"
+
+      - name: Keep the package as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: |
+            ${{ env.PACKAGE }}.zip
+            ${{ env.PACKAGE }}.zip.sha256
+          retention-days: 30
+          compression-level: 0
+
+      # The packaged compiler uses Microsoft's standard library and linker.
+      - name: Check the package
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "SMOKE=.github\workflows\safecxx-smoke"
+          "%PACKAGE%\bin\clang++" --version || exit /b 1
+          "%PACKAGE%\bin\clang++" --version | findstr /c:"Safe C++ %VERSION%" || exit /b 1
+          "%PACKAGE%\bin\clang++" -std=c++20 -fsyntax-only %SMOKE%\hello.cpp || exit /b 1
+          "%PACKAGE%\bin\clang++" -std=c++20 %SMOKE%\hello.cpp -o hello.exe || exit /b 1
+          hello.exe > hello.txt || exit /b 1
+          findstr /x "42" hello.txt || exit /b 1
+          rem The borrow checker must reject the second program.
+          "%PACKAGE%\bin\clang++" -std=c++20 -fsyntax-only %SMOKE%\dangling.cpp 2> errors.txt
+          if not errorlevel 1 (
+            echo dangling.cpp compiled, but it should not
+            exit /b 1
+          )
+          findstr /c:"borrow" errors.txt || exit /b 1
+          "%PACKAGE%\bin\clang-tidy" --version || exit /b 1
+          "%PACKAGE%\bin\clangd" --version || exit /b 1
+          "%PACKAGE%\bin\clang-format" --version || exit /b 1
+
+  # Runs when every chosen platform has passed. Creates the tag
+  # safecxx-v<version> on the commit that was built.
+  release:
+    name: Publish the release
+    needs: [check, linux, windows]
+    if: >-
+      ${{ always() && inputs.publish
+          && needs.check.result == 'success'
+          && !contains(needs.*.result, 'failure')
+          && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to create the tag and the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRERELEASE: ${{ inputs.prerelease && '--prerelease' || '' }}
+      PLATFORMS: ${{ inputs.platforms }}
+    steps:
+      - name: Fetch the packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: safecxx-clang-*
+          merge-multiple: true
+          path: packages
+
+      - name: Publish the release
+        run: |
+          ls -l packages
+          gh release create "safecxx-v$VERSION" packages/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Safe C++ $VERSION" \
+            --notes "Safe C++ compiler, clangd, clang-tidy and clang-format for x86-64 ($PLATFORMS). Unpack the archive and run bin/clang++." \
+            $PRERELEASE
