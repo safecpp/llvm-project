@@ -33,6 +33,12 @@ CXX_SUFFIXES = (".cpp", ".cc", ".cxx", ".c++", ".C", ".cppm", ".ixx")
 # arguments after each that go with it.
 DROPPED = {"-o": 1, "-MF": 1, "-MT": 1, "-MQ": 1, "-c": 0, "-MD": 0, "-MMD": 0,
            "-MP": 0, "-MG": 0, "-M": 0, "-MM": 0}
+POINTER_KINDS = ("pointer dereference", "pointer arithmetic", "pointer difference",
+                 "pointer comparison")
+CALL_KINDS = ("call", "constructor call", "destructor call", "call that destroys")
+# What a region can be needed for, in the order the summary lists them.
+CAUSES = ("raw pointer", "legacy reference", "call into the project", "call outside the project",
+          "other")
 LINE_COMMENT = re.compile(r"^\s*//+!?<?\s?(.*)$")
 SAFETY = re.compile(r"^SAFETY\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
 
@@ -148,6 +154,30 @@ class Sources:
         return lines[line - 1].strip() if 0 < line <= len(lines) else ""
 
 
+def describe(operations, directory, root):
+    """What a region's operations are, and the causes and callees among them."""
+    holds, causes, callees = [], set(), set()
+    for op in operations:
+        kind, callee = op["kind"], op.get("callee")
+        text = kind
+        if kind in POINTER_KINDS:
+            causes.add("raw pointer")
+        elif kind == "legacy reference":
+            causes.add("legacy reference")
+        elif kind in CALL_KINDS and callee:
+            where = op.get("callee_location") or ""
+            file = os.path.normpath(os.path.join(directory, where.rsplit(":", 2)[0])) if where else ""
+            own = bool(file) and os.path.commonpath([root, file]) == root
+            causes.add("call into the project" if own else "call outside the project")
+            callees.add((callee, own))
+            text = f"{kind} of {callee}" if kind != "call" else f"call to {callee}"
+        else:
+            causes.add("other")
+        if text not in holds:
+            holds.append(text)
+    return holds, sorted(causes, key=CAUSES.index), sorted(callees)
+
+
 def collect(reports, root, sources):
     """The unsafe regions under root, each once, from (report, directory) pairs."""
     regions = {}
@@ -165,12 +195,18 @@ def collect(reports, root, sources):
                 if key in regions:
                     continue
                 reason = sources.reason(file, line)
+                operations = region.get("operations")
+                holds, causes, callees = describe(operations or [], directory, root)
                 regions[key] = {
                     "file": os.path.relpath(file, root), "line": line, "column": column,
                     "kind": region["kind"], "lines": region["lines"],
                     "function": fn["name"], "safe_function": bool(fn.get("safe")),
                     "reason": reason, "documented": bool(reason),
                     "code": sources.text(file, line),
+                    # None for a region in a template, which isn't searched.
+                    "holds": holds if operations is not None else None,
+                    "causes": causes,
+                    "callees": [{"name": name, "in_project": own} for name, own in callees],
                 }
     return sorted(regions.values(), key=lambda r: (r["file"], r["line"], r["column"]))
 
@@ -186,6 +222,13 @@ def print_list(regions, summary, root, missing_only, out):
         size = "" if r["lines"] <= 1 else f", {r['lines']} lines"
         print(f"  {r['line']:>5}  {r['kind']}{size}, in {r['function']}", file=out)
         print(f"         {r['code']}", file=out)
+        if r["holds"] is None:
+            print("         in a template, so what it holds wasn't looked for", file=out)
+        elif not r["holds"]:
+            print("         holds nothing that needs it", file=out)
+        else:
+            more = f"; and {len(r['holds']) - 4} more" if len(r["holds"]) > 4 else ""
+            print(f"         holds: {'; '.join(r['holds'][:4])}{more}", file=out)
         if r["documented"]:
             print(f"         SAFETY: {r['reason']}", file=out)
         else:
@@ -199,6 +242,21 @@ def print_list(regions, summary, root, missing_only, out):
     share = f"{100.0 * summary['documented'] / total:.1f}%" if total else "-"
     print(f"  with a SAFETY comment     {summary['documented']:>6}   {share}", file=out)
     print(f"  without one               {summary['undocumented']:>6}", file=out)
+    print("\n  what the regions are needed for           regions   only that", file=out)
+    for cause, counts in summary["causes"].items():
+        print(f"    {cause:<38} {counts['regions']:>8} {counts['only']:>10}", file=out)
+    if summary["unneeded"]:
+        print(f"    {'nothing: the unsafe can go':<38} {summary['unneeded']:>8}", file=out)
+    if summary["not_searched"]:
+        print(f"    {'not looked for (in a template)':<38} {summary['not_searched']:>8}", file=out)
+    for title, key in (("functions of the project that aren't safe, by the regions that call them",
+                        "project_callees"),
+                       ("functions outside the project, by the regions that call them",
+                        "external_callees")):
+        if summary[key]:
+            print(f"\n  {title}", file=out)
+            for name, count in summary[key]:
+                print(f"    {count:>5}  {name}", file=out)
     if summary["files"]:
         print("\n  files with the most regions without a SAFETY comment", file=out)
         for name, count in summary["files"]:
@@ -241,6 +299,8 @@ def main():
     parser.add_argument("--missing", action="store_true",
                         help="list only the regions without a SAFETY comment")
     parser.add_argument("--summary", action="store_true", help="print the counts only")
+    parser.add_argument("--top", type=int, default=10, metavar="N",
+                        help="list the N functions that the most regions call")
     parser.add_argument("--json", metavar="FILE", help="also write the list as JSON")
     parser.add_argument("--markdown", metavar="FILE",
                         help="also write the list as a checklist for a review")
@@ -292,12 +352,25 @@ def main():
 
     regions = collect(reports, root, Sources())
     undocumented = collections.Counter(r["file"] for r in regions if not r["documented"])
+    causes = {cause: {"regions": 0, "only": 0} for cause in CAUSES}
+    project, external = collections.Counter(), collections.Counter()
+    for r in regions:
+        for cause in r["causes"]:
+            causes[cause]["regions"] += 1
+            causes[cause]["only"] += len(r["causes"]) == 1
+        for callee in r["callees"]:
+            (project if callee["in_project"] else external)[callee["name"]] += 1
     summary = {
         "regions": len(regions),
         "lines": sum(r["lines"] for r in regions),
         "by_kind": dict(collections.Counter(r["kind"] for r in regions).most_common()),
         "documented": sum(r["documented"] for r in regions),
         "undocumented": sum(not r["documented"] for r in regions),
+        "causes": {cause: counts for cause, counts in causes.items() if counts["regions"]},
+        "unneeded": sum(r["holds"] == [] for r in regions),
+        "not_searched": sum(r["holds"] is None for r in regions),
+        "project_callees": project.most_common(max(0, args.top)),
+        "external_callees": external.most_common(max(0, args.top)),
         "files": undocumented.most_common(10),
         "failed": sorted(failed, key=lambda item: item["file"]),
     }

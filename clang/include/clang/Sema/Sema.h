@@ -9673,6 +9673,24 @@ public:
   /// searched. \p E must not be instantiation-dependent.
   const Stmt *findUnsafeOperation(const Expr *E);
 
+  /// Safe C++: an operation in an unsafe region that a safe context does not
+  /// allow, for a report of what the region is needed for.
+  struct SafeCxxUnsafeOperation {
+    /// What is unsafe, in a few words: "pointer dereference", "call".
+    const char *Kind;
+    SourceLocation Loc;
+    /// The function that is not safe, for a call, a construction or a
+    /// destruction; else null.
+    const FunctionDecl *Callee;
+  };
+
+  /// Safe C++: collect the operations in \p Region, an unsafe-block or the
+  /// expression of an unsafe condition, mem-initializer or match arm, that
+  /// would be errors without the 'unsafe'. \p Region must not be dependent.
+  void findSafeCxxUnsafeOperations(
+      const Stmt *Region, bool InLambda,
+      SmallVectorImpl<SafeCxxUnsafeOperation> &Ops);
+
   /// Safe C++: diagnose every operation in the definition of the safe
   /// function \p FD that is not allowed in a safe context. This covers \p Body,
   /// the constructor initializers of a constructor (written or implicit), the

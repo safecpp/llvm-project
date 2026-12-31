@@ -2484,6 +2484,99 @@ getUnsafeMemInitializerFixIt(const FunctionDecl *FD, const Stmt *Op,
   return std::nullopt;
 }
 
+/// A name of an unsafe operation's kind for a report.
+static const char *getUnsafeOpKindName(UnsafeOpKind Kind) {
+  switch (Kind) {
+  case UnsafeOpKind::PointerDeref:
+    return "pointer dereference";
+  case UnsafeOpKind::LegacyReference:
+    return "legacy reference";
+  case UnsafeOpKind::PointerArith:
+    return "pointer arithmetic";
+  case UnsafeOpKind::PointerDiff:
+    return "pointer difference";
+  case UnsafeOpKind::PointerCompare:
+    return "pointer comparison";
+  case UnsafeOpKind::UnionMember:
+    return "union member";
+  case UnsafeOpKind::MutableGlobal:
+    return "mutable global";
+  case UnsafeOpKind::MutableMember:
+    return "mutable member";
+  case UnsafeOpKind::InlineAsm:
+    return "inline assembly";
+  case UnsafeOpKind::Delete:
+    return "delete";
+  case UnsafeOpKind::Throw:
+    return "throw";
+  case UnsafeOpKind::Try:
+    return "try";
+  case UnsafeOpKind::ChoicePayload:
+    return "choice payload";
+  case UnsafeOpKind::Unmodelled:
+    return "construct the checker does not follow";
+  case UnsafeOpKind::LiteralOperatorByName:
+    return "literal operator called by name";
+  case UnsafeOpKind::ExplicitDestructorCall:
+    return "explicit destructor call";
+  case UnsafeOpKind::ReplacePolymorphic:
+    return "replacing a polymorphic object";
+  case UnsafeOpKind::ClassLifetimePointer:
+    return "pointer to a class with lifetimes";
+  case UnsafeOpKind::ResumeHandle:
+    return "coroutine handle";
+  case UnsafeOpKind::CapturedThis:
+    return "captured this";
+  case UnsafeOpKind::UncheckedCast:
+    return "unchecked cast";
+  case UnsafeOpKind::ConstCast:
+    return "const cast";
+  case UnsafeOpKind::AtomicOperation:
+    return "atomic operation";
+  case UnsafeOpKind::VariadicArgument:
+    return "variadic argument";
+  case UnsafeOpKind::UnboundedArray:
+    return "array of unknown bound";
+  case UnsafeOpKind::VariableLengthArray:
+    return "variable length array";
+  case UnsafeOpKind::Assumption:
+    return "assumption";
+  case UnsafeOpKind::MustTail:
+    return "musttail call";
+  case UnsafeOpKind::PackedBorrow:
+    return "borrow of a packed member";
+  case UnsafeOpKind::InitializerThis:
+    return "this in an initializer";
+  case UnsafeOpKind::IndirectCall:
+    return "indirect call";
+  case UnsafeOpKind::Call:
+    return "call";
+  case UnsafeOpKind::Construct:
+    return "constructor call";
+  case UnsafeOpKind::Destroy:
+    return "destructor call";
+  case UnsafeOpKind::Allocate:
+    return "allocation";
+  case UnsafeOpKind::DestroyingCall:
+    return "call that destroys";
+  case UnsafeOpKind::StaticVariable:
+    return "static variable";
+  }
+  llvm_unreachable("unknown unsafe operation kind");
+}
+
+void Sema::findSafeCxxUnsafeOperations(
+    const Stmt *Region, bool InLambda,
+    SmallVectorImpl<SafeCxxUnsafeOperation> &Ops) {
+  UnsafeOperationFinder Search(*this, /*StopAtFirst=*/false);
+  Search.SearchUnsafeRegions = true;
+  Search.InLambda = InLambda;
+  Search.Visit(Region);
+  for (const UnsafeOp &Op : Search.Found)
+    Ops.push_back({getUnsafeOpKindName(Op.Kind), Op.Loc,
+                   Op.Destroys ? Op.Destroys : Op.Callee});
+}
+
 /// Warns about each unsafe region \p Finder passed over in the definition of
 /// \p FD that holds no unsafe operation, as Rust's 'unused_unsafe'. A region
 /// nested in another is searched as part of it and not reported on its own.

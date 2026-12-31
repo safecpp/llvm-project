@@ -101,6 +101,16 @@ unsigned lineCount(const SourceManager &SM, SourceRange R) {
   return Last >= First ? Last - First + 1 : 1;
 }
 
+/// Whether \p St holds an expression that depends on a template parameter,
+/// as the body of a generic lambda does.
+bool hasDependentExpr(const Stmt *St) {
+  if (const auto *E = dyn_cast<Expr>(St); E && E->isInstantiationDependent())
+    return true;
+  return llvm::any_of(St->children(), [](const Stmt *Child) {
+    return Child && hasDependentExpr(Child);
+  });
+}
+
 /// A lambda's call operator is counted with the function it is written in.
 bool isLambdaMethod(const FunctionDecl *FD) {
   const auto *MD = dyn_cast<CXXMethodDecl>(FD);
@@ -146,6 +156,11 @@ public:
     /// the condition or mem-initializer that an 'unsafe' comes before.
     SourceLocation Loc;
     unsigned Lines;
+    /// Whether the region was searched for what it is needed for. One in a
+    /// template is not: what its code does depends on the arguments.
+    bool Searched = false;
+    /// The operations in it that a safe context doesn't allow.
+    SmallVector<Sema::SafeCxxUnsafeOperation, 2> Operations;
   };
   llvm::DenseMap<const FunctionDecl *, SmallVector<UnsafeRegion, 2>>
       UnsafeRegions;
@@ -238,11 +253,19 @@ public:
     return Result;
   }
 
-  void addUnsafeRegion(const char *Kind, SourceLocation Loc,
-                       SourceRange Range) {
-    if (Collect && CountedFunction && UnsafeDepth == 0 && Loc.isValid())
-      UnsafeRegions[CountedFunction].push_back(
-          {Kind, Loc, lineCount(S.getSourceManager(), Range)});
+  void addUnsafeRegion(const char *Kind, SourceLocation Loc, SourceRange Range,
+                       const Stmt *Region) {
+    if (!Collect || !CountedFunction || UnsafeDepth != 0 || Loc.isInvalid())
+      return;
+    UnsafeRegion R{Kind, Loc, lineCount(S.getSourceManager(), Range)};
+    const auto *Fn = dyn_cast_or_null<FunctionDecl>(Owner);
+    if (Region && !CountedFunction->isDependentContext() &&
+        !(Fn && Fn->isDependentContext()) && !hasDependentExpr(Region)) {
+      R.Searched = true;
+      S.findSafeCxxUnsafeOperations(Region, Fn && isLambdaMethod(Fn),
+                                    R.Operations);
+    }
+    UnsafeRegions[CountedFunction].push_back(std::move(R));
   }
 
   bool TraverseUnsafeStmt(UnsafeStmt *U, DataRecursionQueue * = nullptr) {
@@ -251,7 +274,7 @@ public:
       ++Count.Blocks;
       Count.Lines += lineCount(S.getSourceManager(), U->getSourceRange());
     }
-    addUnsafeRegion("block", U->getUnsafeLoc(), U->getSourceRange());
+    addUnsafeRegion("block", U->getUnsafeLoc(), U->getSourceRange(), U);
     ++UnsafeDepth;
     bool Result = Base::TraverseUnsafeStmt(U);
     --UnsafeDepth;
@@ -264,7 +287,8 @@ public:
       return;
     SourceRange Range =
         CondVar ? CondVar->getSourceRange() : Cond->getSourceRange();
-    addUnsafeRegion("condition", Range.getBegin(), Range);
+    addUnsafeRegion("condition", Range.getBegin(), Range,
+                    CondVar ? CondVar->getInit() : Cond);
   }
 
   bool TraverseIfStmt(IfStmt *If, DataRecursionQueue * = nullptr) {
@@ -293,7 +317,7 @@ public:
                   S.Context.isSafeCxxUnsafeOperand(Init->getInit());
     if (Unsafe)
       addUnsafeRegion("mem-initializer", Init->getSourceRange().getBegin(),
-                      Init->getSourceRange());
+                      Init->getSourceRange(), Init->getInit());
     UnsafeDepth += Unsafe;
     bool Result = Base::TraverseConstructorInitializer(Init);
     UnsafeDepth -= Unsafe;
@@ -306,7 +330,8 @@ public:
       SafeCxxMatchExpr::Arm Arm = M->getArm(I);
       if (Arm.UnsafeLoc.isValid() && Arm.Body)
         addUnsafeRegion("match arm", Arm.UnsafeLoc,
-                        SourceRange(Arm.UnsafeLoc, Arm.Body->getEndLoc()));
+                        SourceRange(Arm.UnsafeLoc, Arm.Body->getEndLoc()),
+                        Arm.Body);
     }
     return Base::TraverseSafeCxxMatchExpr(M);
   }
@@ -819,6 +844,33 @@ public:
         J.attribute("kind", R.Kind);
         J.attribute("location", location(R.Loc));
         J.attribute("lines", R.Lines);
+        // What the region is needed for. Without the list, it was not
+        // searched.
+        if (R.Searched) {
+          J.attributeBegin("operations");
+          J.arrayBegin();
+          for (const Sema::SafeCxxUnsafeOperation &Op : R.Operations) {
+            J.objectBegin();
+            J.attribute("kind", Op.Kind);
+            J.attribute("location", location(Op.Loc));
+            if (Op.Callee) {
+              J.attribute("callee", Op.Callee->getQualifiedNameAsString());
+              // A member the compiler declares is where its class is. Any
+              // other function nobody declared, such as a builtin, has no
+              // place of its own: its location is that of its first use.
+              const FunctionDecl *First = Op.Callee->getFirstDecl();
+              const auto *Method = dyn_cast<CXXMethodDecl>(First);
+              if (First->isImplicit() && Method)
+                J.attribute("callee_location",
+                            location(Method->getParent()->getLocation()));
+              else if (!First->isImplicit() && !First->getBuiltinID())
+                J.attribute("callee_location", location(First->getLocation()));
+            }
+            J.objectEnd();
+          }
+          J.arrayEnd();
+          J.attributeEnd();
+        }
         J.objectEnd();
       }
       J.arrayEnd();
