@@ -11,7 +11,7 @@ In a project with a `compile_commands.json`, on a tree whose changes are
 committed:
 
 ```sh
-python3 safecxx_migrate.py -p build
+python3 safecxx_migrate.py -p build -j 16
 ```
 
 It rewrites the files in place and prints:
@@ -19,24 +19,24 @@ It rewrites the files in place and prints:
 ```
 Safe C++ migration of 39 files under /home/me/project
 
-  1. parameters to borrows, pass 1: 1111 fixes applied (39 files run)
-  1. parameters to borrows, pass 2: 132 fixes applied (38 files run)
-  1. parameters to borrows, pass 3: 5 fixes applied (26 files run)
-  1. parameters to borrows, pass 4: 0 fixes applied (4 files run)
-  2. mark functions safe: 1104 fixes applied (39 files run)
-  3. compiler fix-its, pass 1: 2487 fixes applied (39 files run)
-  3. compiler fix-its, pass 2: 5 fixes applied (36 files run)
-  3. compiler fix-its, pass 3: 0 fixes applied (2 files run)
+  1. parameters to borrows, pass 1: 943 fixes applied (39 files run)
+  1. parameters to borrows, pass 2: 62 fixes applied (38 files run)
+  1. parameters to borrows, pass 3: 2 fixes applied (36 files run)
+  1. parameters to borrows, pass 4: 0 fixes applied (6 files run)
+  2. mark functions safe: 579 fixes applied (39 files run)
+  3. compiler fix-its, pass 1: 1714 fixes applied (39 files run)
+  3. compiler fix-its, pass 2: 12 fixes applied (38 files run)
+  3. compiler fix-its, pass 3: 0 fixes applied (6 files run)
 
-  4844 fixes applied in all
+  3312 fixes applied in all
 
-  left for a person: 830 errors in 49 files
-      278  dereferencing a pointer is unsafe in a safe context
-      227  calling '...', which is not '...', is unsafe in a safe context
+  left for a person: 279 errors in 42 files
+       50  calling '...', which is not '...', is unsafe in a safe context
+       40  cannot initialize a parameter of type '...' with an lvalue of type '...'
       ...
 
   files with the most errors
-      240  db/version_set.cc
+       52  db/version_set.cc
       ...
 ```
 
@@ -56,7 +56,7 @@ check is the `clang++` next to it.
 |---|---|---|
 | 1 | `safecxx-param-to-borrow` and the compiler's fix-its: reference and pointer parameters become borrows, call sites follow, `mut` and `cpy` are written where the compiler asks | until a pass applies nothing |
 | 2 | `safecxx-mark-safe`: every function in safety code gets `safe` | once |
-| 3 | The compiler's fix-its for the errors stage 2 exposed, among them an `unsafe { }` block around each statement with an unsafe operation | until a pass applies nothing |
+| 3 | The compiler's fix-its for the errors stage 2 exposed, among them an unsafe region for each unsafe operation: `unsafe { }` around its statement, or `unsafe` before its condition or mem-initializer | until a pass applies nothing |
 | 4 | Each file is compiled, and the errors that are left are counted by message and by file | once |
 
 Parameters come before `safe` because a legacy reference used in a safe
@@ -83,11 +83,11 @@ of all of them together. A fix is applied whole or not at all, one that
 several files report is applied once, and one that overlaps a fix already
 taken waits for the next pass. It needs the Python module `yaml` (PyYAML).
 
-On leveldb (39 files, 16 cores) the run takes 27 seconds with `-j 16` and
-3 minutes 46 seconds without. The two results aren't the same text: where
+On leveldb (39 files, 16 cores) the run takes under 30 seconds with `-j 16`
+and about 4 minutes without. The two results aren't the same text: where
 two fixes can't both be applied, the order decides which one is, so a few
 lines differ (40 of leveldb's). Both are complete, with about the same
-number of errors left (827 and 830).
+number of errors left.
 
 The count of fixes differs too. Without `-j` it is clang-tidy's count, of
 single edits; with `-j` it is the number of diagnostics fixed.
@@ -119,9 +119,12 @@ include it are ready, which is a person's decision.
   choice a person may want to change: an `unsafe { }` block is as wide as the
   statement, and a lifetime the tool introduces is shared by every borrow of
   the function.
-- **Each `unsafe { }` the fixes added is code the compiler doesn't check.**
-  Narrow it or rewrite the code so it isn't needed; where it stays, put a
-  `// SAFETY:` comment immediately above it that says why it is sound.
+- **Each `unsafe` the fixes added is code the compiler doesn't check**, and
+  there are many: about 1,700 in leveldb's 39 files. The run turns errors
+  into unsafe regions; it doesn't make the code safe. Narrow each one or
+  rewrite the code so it isn't needed; where it stays, put a `// SAFETY:`
+  comment immediately above it that says why it is sound.
+  `safecxx_progress.py` counts them.
 - **The errors that are left need a person**, or an AI coding agent with the
   Safe C++ skill: calls to functions that aren't `safe` yet, legacy
   references in locals and members, pointers that own memory.

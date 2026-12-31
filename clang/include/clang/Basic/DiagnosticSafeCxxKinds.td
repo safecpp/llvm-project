@@ -133,7 +133,9 @@ def note_safe_context_unsafe_element : Note<
   "%0">;
 def note_safe_context_unsafe_block : Note<
   "%select{wrap the statement in an 'unsafe' block|"
-  "put 'unsafe' before the match arm's expression}0">;
+  "put 'unsafe' before the match arm's expression|"
+  "put 'unsafe' before the condition|"
+  "put 'unsafe' before the mem-initializer}0">;
 def note_unsafe_callee_declared : Note<
   "%0 is declared here without 'safe'"
   "%select{|; its definition performs only safe operations, so it can be "

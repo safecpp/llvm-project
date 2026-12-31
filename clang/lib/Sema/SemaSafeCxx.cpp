@@ -2329,38 +2329,113 @@ const Stmt *Sema::findUnsafeOperation(const Expr *E) {
   return Finder.Found.empty() ? nullptr : Finder.Found.front().S;
 }
 
-/// Fix-its wrapping the statement that holds \p S in an unsafe-block, as
-/// 'unsafe { x = *p; }'. An unsafe-block doesn't open a scope, so a wrapped
-/// declaration stays visible after it. Only an expression, declaration or
-/// return statement directly in a block is wrapped; a larger statement (a
-/// loop, an 'if') would widen the unsafe region past the operation. In the
-/// expression of a match arm, 'unsafe' goes before that expression, and the
-/// second fix-it is empty.
-static std::optional<std::pair<FixItHint, FixItHint>>
+namespace {
+/// Fix-its that put an unsafe operation in an unsafe region. Kind selects
+/// the wording of note_safe_context_unsafe_block.
+struct UnsafeRegionFixIt {
+  enum KindTy { Block, MatchArm, Condition, MemInitializer };
+  KindTy Kind;
+  FixItHint First;
+  /// The closing brace of a block; empty for the other kinds.
+  FixItHint Second;
+};
+} // namespace
+
+/// Whether \p Cur stands where a statement does under \p Parent: in a block,
+/// or as the body of an 'if', a loop or a label without braces.
+static bool isInStatementPosition(const Stmt *Cur, const Stmt *Parent) {
+  if (isa<CompoundStmt>(Parent))
+    return true;
+  if (const auto *If = dyn_cast<IfStmt>(Parent))
+    return If->getThen() == Cur || If->getElse() == Cur;
+  if (const auto *While = dyn_cast<WhileStmt>(Parent))
+    return While->getBody() == Cur;
+  if (const auto *Do = dyn_cast<DoStmt>(Parent))
+    return Do->getBody() == Cur;
+  if (const auto *For = dyn_cast<ForStmt>(Parent))
+    return For->getBody() == Cur;
+  if (const auto *Range = dyn_cast<CXXForRangeStmt>(Parent))
+    return Range->getBody() == Cur;
+  if (const auto *Label = dyn_cast<LabelStmt>(Parent))
+    return Label->getSubStmt() == Cur;
+  if (const auto *Case = dyn_cast<SwitchCase>(Parent))
+    return Case->getSubStmt() == Cur;
+  return false;
+}
+
+/// Whether \p Cur is the condition of \p Parent where 'unsafe' can be written
+/// before it: the whole of what the parentheses of an 'if', 'while' or
+/// 'switch' hold, or the second clause of a 'for'.
+static bool isPlainCondition(const Stmt *Cur, const Stmt *Parent) {
+  if (const auto *If = dyn_cast<IfStmt>(Parent))
+    return If->getCond() == Cur && !If->getInit() &&
+           !If->getConditionVariable() && !If->isConsteval();
+  if (const auto *While = dyn_cast<WhileStmt>(Parent))
+    return While->getCond() == Cur && !While->getConditionVariable();
+  if (const auto *Switch = dyn_cast<SwitchStmt>(Parent))
+    return Switch->getCond() == Cur && !Switch->getInit() &&
+           !Switch->getConditionVariable();
+  if (const auto *For = dyn_cast<ForStmt>(Parent))
+    return For->getCond() == Cur && !For->getConditionVariable();
+  return false;
+}
+
+/// The first and last token of \p St as written in a file. A statement that
+/// is the whole of one macro call, as 'assert(p);' is, gives the call's.
+/// False for a statement that is part of a macro's expansion.
+static bool getWrittenTokenRange(Sema &S, const Stmt *St, SourceLocation &Begin,
+                                 SourceLocation &End) {
+  const SourceManager &SM = S.getSourceManager();
+  Begin = St->getBeginLoc();
+  End = St->getEndLoc();
+  if (Begin.isInvalid() || End.isInvalid())
+    return false;
+  if (Begin.isMacroID() &&
+      !Lexer::isAtStartOfMacroExpansion(Begin, SM, S.getLangOpts(), &Begin))
+    return false;
+  if (End.isMacroID() &&
+      !Lexer::isAtEndOfMacroExpansion(End, SM, S.getLangOpts(), &End))
+    return false;
+  return !Begin.isMacroID() && !End.isMacroID() &&
+         SM.isWrittenInSameFile(Begin, End);
+}
+
+/// Fix-its that put \p Op, an unsafe operation in a function body, in an
+/// unsafe region:
+/// - 'unsafe { x = *p; }' around the expression, declaration or return
+///   statement that holds it. An unsafe-block doesn't open a scope, so a
+///   wrapped declaration stays visible after it. A larger statement (a loop,
+///   an 'if') is not wrapped: that would widen the region past the operation.
+/// - 'unsafe' before the condition of an 'if', 'while', 'switch' or 'for'.
+/// - 'unsafe' before the expression of a match arm.
+/// \p Wrapped is set to what the region holds.
+static std::optional<UnsafeRegionFixIt>
 getUnsafeBlockFixIt(Sema &S, const ParentMap &Parents, const Stmt *Op,
                     const Stmt *&Wrapped) {
   const Stmt *Cur = Op;
   const Stmt *Parent = Parents.getParent(Cur);
-  while (Parent && !isa<CompoundStmt>(Parent)) {
+  while (Parent && !isInStatementPosition(Cur, Parent)) {
+    bool IsArm = false;
     if (const auto *M = dyn_cast<SafeCxxMatchExpr>(Parent))
       for (unsigned I = 0, N = M->getNumArms(); I != N; ++I)
-        if (M->getArmBody(I) == Cur) {
-          SourceLocation Begin = Cur->getBeginLoc();
-          if (Begin.isInvalid() || Begin.isMacroID())
-            return std::nullopt;
-          Wrapped = Cur;
-          return std::make_pair(FixItHint::CreateInsertion(Begin, "unsafe "),
-                                FixItHint());
-        }
+        IsArm |= M->getArmBody(I) == Cur;
+    if (IsArm || isPlainCondition(Cur, Parent)) {
+      SourceLocation Begin = Cur->getBeginLoc();
+      if (Begin.isInvalid() || Begin.isMacroID())
+        return std::nullopt;
+      Wrapped = Cur;
+      return UnsafeRegionFixIt{IsArm ? UnsafeRegionFixIt::MatchArm
+                                     : UnsafeRegionFixIt::Condition,
+                               FixItHint::CreateInsertion(Begin, "unsafe "),
+                               FixItHint()};
+    }
     Cur = Parent;
     Parent = Parents.getParent(Cur);
   }
   if (!Parent || !(isa<Expr, DeclStmt, ReturnStmt>(Cur)))
     return std::nullopt;
-  SourceLocation Begin = Cur->getBeginLoc();
-  SourceLocation End = Cur->getEndLoc();
-  if (Begin.isInvalid() || End.isInvalid() || Begin.isMacroID() ||
-      End.isMacroID())
+  SourceLocation Begin, End;
+  if (!getWrittenTokenRange(S, Cur, Begin, End))
     return std::nullopt;
   SourceLocation After;
   if (isa<DeclStmt>(Cur))
@@ -2373,8 +2448,40 @@ getUnsafeBlockFixIt(Sema &S, const ParentMap &Parents, const Stmt *Op,
   if (After.isInvalid())
     return std::nullopt;
   Wrapped = Cur;
-  return std::make_pair(FixItHint::CreateInsertion(Begin, "unsafe { "),
-                        FixItHint::CreateInsertion(After, " }"));
+  return UnsafeRegionFixIt{UnsafeRegionFixIt::Block,
+                           FixItHint::CreateInsertion(Begin, "unsafe { "),
+                           FixItHint::CreateInsertion(After, " }")};
+}
+
+/// Whether \p Inner is \p Outer or a statement inside it.
+static bool containsStmt(const Stmt *Outer, const Stmt *Inner) {
+  return Outer == Inner || llvm::any_of(Outer->children(), [&](const Stmt *C) {
+           return C && containsStmt(C, Inner);
+         });
+}
+
+/// A fix-it writing 'unsafe' before the mem-initializer of \p FD that holds
+/// \p Op, as 'S() safe : unsafe m(*p) {}'. \p Wrapped is set to the
+/// initializer's expression.
+static std::optional<UnsafeRegionFixIt>
+getUnsafeMemInitializerFixIt(const FunctionDecl *FD, const Stmt *Op,
+                             const Stmt *&Wrapped) {
+  const auto *Ctor = dyn_cast<CXXConstructorDecl>(FD);
+  if (!Ctor)
+    return std::nullopt;
+  for (const CXXCtorInitializer *Init : Ctor->inits()) {
+    if (!Init->isWritten() || !Init->getInit() ||
+        !containsStmt(Init->getInit(), Op))
+      continue;
+    SourceLocation Begin = Init->getSourceRange().getBegin();
+    if (Begin.isInvalid() || Begin.isMacroID())
+      return std::nullopt;
+    Wrapped = Init->getInit();
+    return UnsafeRegionFixIt{UnsafeRegionFixIt::MemInitializer,
+                             FixItHint::CreateInsertion(Begin, "unsafe "),
+                             FixItHint()};
+  }
+  return std::nullopt;
 }
 
 /// Warns about each unsafe region \p Finder passed over in the definition of
@@ -2583,7 +2690,8 @@ void Sema::CheckSafeFunctionBody(FunctionDecl *FD, Stmt *Body) {
   Finder.CheckDestroyingCalls = !isInTemplateInstantiation(FD);
   findUnsafeOperationsInDefinition(Finder, *this, FD, Body);
 
-  // Each statement is offered an unsafe-block once, however many unsafe
+  // Each statement, condition or mem-initializer is offered an unsafe region
+  // once, however many unsafe
   // operations it has.
   std::unique_ptr<ParentMap> Parents;
   llvm::SmallPtrSet<const Stmt *, 8> Wrapped;
@@ -2593,12 +2701,16 @@ void Sema::CheckSafeFunctionBody(FunctionDecl *FD, Stmt *Body) {
     if (!Parents)
       Parents = std::make_unique<ParentMap>(Body);
     const Stmt *Statement = nullptr;
-    std::optional<std::pair<FixItHint, FixItHint>> Fix =
+    std::optional<UnsafeRegionFixIt> Fix =
         getUnsafeBlockFixIt(*this, *Parents, Op.S, Statement);
+    if (!Fix)
+      Fix = getUnsafeMemInitializerFixIt(FD, Op.S, Statement);
     if (!Fix || !Wrapped.insert(Statement).second)
       return;
-    Diag(Op.Loc, diag::note_safe_context_unsafe_block)
-        << /*MatchArm=*/Fix->second.isNull() << Fix->first << Fix->second;
+    auto Note = Diag(Op.Loc, diag::note_safe_context_unsafe_block)
+                << static_cast<unsigned>(Fix->Kind) << Fix->First;
+    if (!Fix->Second.isNull())
+      Note << Fix->Second;
   };
 
   for (const UnsafeOp &Op : Finder.Found) {
