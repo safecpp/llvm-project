@@ -474,9 +474,21 @@ namespace {
   };
 
   /// A stack frame in the constexpr call stack.
+  struct StmtResult;
+
   class CallStackFrame : public interp::Frame {
   public:
     EvalInfo &Info;
+
+    /// Where a 'return' of the function being evaluated puts its value; null
+    /// outside a function body.
+    StmtResult *ReturnResult = nullptr;
+
+    /// How the arm of a Safe C++ match left its match: with a 'return',
+    /// 'break' or 'continue' (an EvalStmtResult), or 0. The evaluation of
+    /// the expression that holds the match stops as if it had failed, and
+    /// the statement that holds the expression ends this way instead.
+    int PendingJump = 0;
 
     /// Parent - The caller of this stack frame.
     CallStackFrame *Caller;
@@ -670,7 +682,14 @@ namespace {
     bool isDestroyedAtEndOf(ScopeKind K) const {
       return (int)Value.getInt() >= (int)K;
     }
+    /// Whether this is the cleanup of the object \p Val.
+    bool isFor(const APValue *Val) const { return Value.getPointer() == Val; }
+    /// Makes the cleanup do nothing: the object never came to exist.
+    void disarm() { Value.setPointer(nullptr); }
+
     bool endLifetime(EvalInfo &Info, bool RunDestructors) {
+      if (!Value.getPointer())
+        return true;
       if (RunDestructors) {
         SourceLocation Loc;
         if (const ValueDecl *VD = Base.dyn_cast<const ValueDecl*>())
@@ -876,6 +895,9 @@ namespace {
     /// If we're currently speculatively evaluating, the outermost call stack
     /// depth at which we can mutate state, otherwise 0.
     unsigned SpeculativeEvaluationDepth = 0;
+
+    /// The number of Safe C++ match arms being evaluated.
+    unsigned SafeCxxMatchArmDepth = 0;
 
     /// The current array initialization index, if we're performing array
     /// initialization.
@@ -5790,13 +5812,28 @@ static bool EvaluateVarDecl(EvalInfo &Info, const VarDecl *VD) {
 
   // For references to objects, check they do not designate a one-past-the-end
   // object.
+  // A Safe C++ match in the initializer whose arm returned or left a loop
+  // stops the initialization: the variable never exists, and the scope it
+  // is declared in, which is left in the ordinary way, has nothing of it to
+  // destroy.
+  auto NeverExisted = [&] {
+    if (Info.CurrentCall->PendingJump)
+      for (Cleanup &C : llvm::reverse(Info.CleanupStack))
+        if (C.isFor(&Val)) {
+          C.disarm();
+          break;
+        }
+    return false;
+  };
+
   if (VD->getType()->isReferenceType()) {
-    return EvaluateInitForDeclOfReferenceType(Info, VD, InitE, Result, Val);
+    return EvaluateInitForDeclOfReferenceType(Info, VD, InitE, Result, Val) ||
+           NeverExisted();
   } else if (!EvaluateInPlace(Val, Info, Result, InitE)) {
     // Wipe out any partially-computed value, to allow tracking that this
     // evaluation failed.
     Val = APValue();
-    return false;
+    return NeverExisted();
   }
 
   return true;
@@ -6042,8 +6079,23 @@ static bool CheckLocalVariableDeclaration(EvalInfo &Info, const VarDecl *VD) {
 }
 
 // Evaluate a statement.
+static EvalStmtResult EvaluateStmtImpl(StmtResult &Result, EvalInfo &Info,
+                                       const Stmt *S, const SwitchCase *Case);
+
 static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
                                    const Stmt *S, const SwitchCase *Case) {
+  EvalStmtResult ESR = EvaluateStmtImpl(Result, Info, S, Case);
+  // An expression of the statement held a Safe C++ match whose arm returned
+  // or left a loop: the statement ends that way.
+  if (ESR == ESR_Failed && Info.CurrentCall->PendingJump) {
+    ESR = static_cast<EvalStmtResult>(Info.CurrentCall->PendingJump);
+    Info.CurrentCall->PendingJump = 0;
+  }
+  return ESR;
+}
+
+static EvalStmtResult EvaluateStmtImpl(StmtResult &Result, EvalInfo &Info,
+                                       const Stmt *S, const SwitchCase *Case) {
   if (!Info.nextStep(S))
     return ESR_Failed;
 
@@ -7389,6 +7441,7 @@ static bool HandleFunctionCall(SourceLocation CallLoc,
   }
 
   StmtResult Ret = {Result, ResultSlot};
+  Frame.ReturnResult = &Ret;
   EvalStmtResult ESR = EvaluateStmt(Ret, Info, Body);
   if (ESR == ESR_Succeeded) {
     if (Callee->getReturnType()->isVoidType())
@@ -7446,6 +7499,7 @@ static bool HandleConstructorCall(const Expr *E, const LValue &This,
   // wasteful.
   APValue RetVal;
   StmtResult Ret = {RetVal, nullptr};
+  Frame.ReturnResult = &Ret;
 
   // If it's a delegating constructor, delegate.
   if (Definition->isDelegatingConstructor()) {
@@ -9495,24 +9549,36 @@ public:
     if (CS->body_empty())
       return true;
 
+    // The arm of a Safe C++ match is a statement expression when it is a
+    // block, or a 'return', 'break' or 'continue'. Such a jump ends the
+    // statement that holds the match, which EvaluateStmt sees to.
+    bool InMatchArm = Info.SafeCxxMatchArmDepth != 0;
+    APValue ReturnValue;
+    StmtResult Local = {ReturnValue, nullptr};
+    StmtResult &Result = InMatchArm && Info.CurrentCall->ReturnResult
+                             ? *Info.CurrentCall->ReturnResult
+                             : Local;
+
     BlockScopeRAII Scope(Info);
     for (CompoundStmt::const_body_iterator BI = CS->body_begin(),
                                            BE = CS->body_end();
          /**/; ++BI) {
-      if (BI + 1 == BE) {
-        const Expr *FinalExpr = dyn_cast<Expr>(*BI);
-        if (!FinalExpr) {
-          Info.FFDiag((*BI)->getBeginLoc(),
-                      diag::note_constexpr_stmt_expr_unsupported);
-          return false;
-        }
+      const Expr *FinalExpr = BI + 1 == BE ? dyn_cast<Expr>(*BI) : nullptr;
+      if (FinalExpr)
         return this->Visit(FinalExpr) && Scope.destroy();
+      if (BI + 1 == BE && !InMatchArm) {
+        Info.FFDiag((*BI)->getBeginLoc(),
+                    diag::note_constexpr_stmt_expr_unsupported);
+        return false;
       }
 
-      APValue ReturnValue;
-      StmtResult Result = { ReturnValue, nullptr };
       EvalStmtResult ESR = EvaluateStmt(Result, Info, *BI);
       if (ESR != ESR_Succeeded) {
+        if (ESR != ESR_Failed && InMatchArm) {
+          if (Scope.destroy())
+            Info.CurrentCall->PendingJump = ESR;
+          return false;
+        }
         // FIXME: If the statement-expression terminated due to 'return',
         // 'break', or 'continue', it would be nice to propagate that to
         // the outer statement evaluation rather than bailing out.
@@ -9521,6 +9587,9 @@ public:
                       diag::note_constexpr_stmt_expr_unsupported);
         return false;
       }
+      // A block arm with no value.
+      if (BI + 1 == BE)
+        return Scope.destroy();
     }
 
     llvm_unreachable("Return from function from the loop above.");
@@ -9528,6 +9597,65 @@ public:
 
   bool VisitPackIndexingExpr(const PackIndexingExpr *E) {
     return StmtVisitorTy::Visit(E->getSelectedExpr());
+  }
+
+  /// A Safe C++ match: the value of the first arm whose test and guard hold.
+  bool VisitSafeCxxMatchExpr(const SafeCxxMatchExpr *M) {
+    // The operand variable is a reference to the operand, which the arms'
+    // tests and bindings read.
+    BlockScopeRAII MatchScope(Info);
+    if (!EvaluateDecl(Info, M->getOperandVar()))
+      return false;
+    for (unsigned I = 0, N = M->getNumArms(); I != N; ++I) {
+      SafeCxxMatchExpr::Arm Arm = M->getArm(I);
+      bool Holds = true;
+      if (Arm.Cond && !EvaluateAsBooleanCondition(Arm.Cond, Holds, Info))
+        return false;
+      if (!Holds)
+        continue;
+      // The holding variables of the arm's bindings ('^x', 'cpy x',
+      // 'rel x') are made before its guard and live until the arm is left.
+      BlockScopeRAII ArmScope(Info);
+      SmallVector<BindingDecl *, 4> Bindings;
+      Arm.Pattern->collectBindings(Bindings);
+      for (const BindingDecl *BD : Bindings)
+        if (const VarDecl *HV = SafeCxxPattern::getHoldingVar(BD))
+          if (!EvaluateDecl(Info, HV))
+            return false;
+      if (Arm.Guard) {
+        if (!EvaluateAsBooleanCondition(Arm.Guard, Holds, Info))
+          return false;
+        if (!Holds) {
+          if (!ArmScope.destroy())
+            return false;
+          continue;
+        }
+      }
+      // A concise match, 'x match pattern', is whether the arm was reached.
+      if (!Arm.Body) {
+        APValue True(Info.Ctx.MakeIntValue(1, M->getType()));
+        return ArmScope.destroy() && MatchScope.destroy() &&
+               DerivedSuccess(True, M);
+      }
+      bool Ok;
+      {
+        llvm::SaveAndRestore InArm(Info.SafeCxxMatchArmDepth,
+                                   Info.SafeCxxMatchArmDepth + 1);
+        Ok = StmtVisitorTy::Visit(Arm.Body);
+      }
+      // An arm that jumped leaves its scopes in order, as one that gave a
+      // value does.
+      if (Ok || Info.CurrentCall->PendingJump)
+        Ok = ArmScope.destroy() && MatchScope.destroy() && Ok;
+      return Ok;
+    }
+    if (M->isConcise()) {
+      APValue False(Info.Ctx.MakeIntValue(0, M->getType()));
+      return MatchScope.destroy() && DerivedSuccess(False, M);
+    }
+    // No arm matches. The arms are exhaustive unless a guard changed the
+    // operand, which ends the program when it runs.
+    return Error(M);
   }
 
   /// Visit a value which is evaluated, but whose value is ignored.
