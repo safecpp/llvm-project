@@ -85,7 +85,10 @@ def report_command(entry, compiler, report):
             pass
         else:
             out.append(arg)
-    return out + ["-fsyntax-only", "-w", "-Xclang", "-fsafecxx-port-report=" + report]
+    # No error limit: at the limit the compiler stops looking at the rest of
+    # the file, and a file being migrated can have more errors than that.
+    return out + ["-fsyntax-only", "-w", "-ferror-limit=0", "-Xclang",
+                  "-fsafecxx-port-report=" + report]
 
 
 def run_entry(job):
