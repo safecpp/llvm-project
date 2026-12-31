@@ -2380,13 +2380,42 @@ static bool isPlainCondition(const Stmt *Cur, const Stmt *Parent) {
   return false;
 }
 
+/// Where \p St is written to begin. A subscript 'v[i]' whose operator returns
+/// a borrow is a dereference of the call, placed at the call's operator
+/// location, the ']': an expression that starts with one reports that as its
+/// beginning, and it is written to begin where the call does.
+static SourceLocation getBeginAsWritten(const Stmt *St) {
+  SourceLocation Begin = St->getBeginLoc();
+  while (true) {
+    if (const auto *UO = dyn_cast<UnaryOperator>(St))
+      if (const auto *Call = dyn_cast<CXXOperatorCallExpr>(UO->getSubExpr());
+          Call && UO->getOpcode() == UO_Deref &&
+          Call->getOperator() == OO_Subscript &&
+          Call->getOperatorLoc() == UO->getOperatorLoc()) {
+        St = Call;
+        Begin = Call->getBeginLoc();
+        continue;
+      }
+    // The part of the statement that it begins with.
+    const Stmt *First = nullptr;
+    for (const Stmt *Child : St->children())
+      if (Child && Child->getBeginLoc() == Begin) {
+        First = Child;
+        break;
+      }
+    if (!First)
+      return Begin;
+    St = First;
+  }
+}
+
 /// The first and last token of \p St as written in a file. A statement that
 /// is the whole of one macro call, as 'assert(p);' is, gives the call's.
 /// False for a statement that is part of a macro's expansion.
 static bool getWrittenTokenRange(Sema &S, const Stmt *St, SourceLocation &Begin,
                                  SourceLocation &End) {
   const SourceManager &SM = S.getSourceManager();
-  Begin = St->getBeginLoc();
+  Begin = getBeginAsWritten(St);
   End = St->getEndLoc();
   if (Begin.isInvalid() || End.isInvalid())
     return false;
@@ -2514,7 +2543,7 @@ getUnsafeBlockFixIt(Sema &S, const ParentMap &Parents, const Stmt *Op,
       for (unsigned I = 0, N = M->getNumArms(); I != N; ++I)
         IsArm |= M->getArmBody(I) == Cur;
     if (IsArm || isPlainCondition(Cur, Parent)) {
-      SourceLocation Begin = Cur->getBeginLoc();
+      SourceLocation Begin = getBeginAsWritten(Cur);
       if (Begin.isInvalid() || Begin.isMacroID() || hasErrors(Cur))
         return std::nullopt;
       Begin = getBeginWithOperandKeywords(S, Begin);
