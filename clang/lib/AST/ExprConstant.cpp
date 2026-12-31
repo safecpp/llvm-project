@@ -2544,15 +2544,21 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
                                   const FieldDecl *SubobjectDecl,
                                   CheckedTemporaries &CheckedTemps,
                                   bool IsCompleteClass) {
-  // A pointer or borrow to a Safe C++ slice is a pair of values while it is
-  // evaluated, which nothing outside the evaluator understands: it can be
-  // used in a constant expression, and can't be the result of one.
+  // A pointer or borrow to a Safe C++ slice is the pointer to its first
+  // element and the number of elements. As a result it is checked as that
+  // pointer is.
   if (Value.isArray() && isSafeCxxSlicePointerType(Type)) {
-    // Reading one that is fully initialized is fine.
     if (CERK == CheckEvaluationResultKind::FullyInitialized)
       return true;
-    Info.FFDiag(DiagLoc, diag::note_invalid_subexpr_in_const_expr);
-    return false;
+    QualType Pointee = Type->getAs<BorrowType>()
+                           ? Type->castAs<BorrowType>()->getPointeeType()
+                           : Type->castAs<PointerType>()->getPointeeType();
+    LValue Data;
+    Data.setFrom(Info.Ctx, Value.getArrayInitializedElt(0));
+    return CheckLValueConstantExpression(
+        Info, DiagLoc,
+        Info.Ctx.getPointerType(Info.Ctx.getSafeCxxSliceElementType(Pointee)),
+        Data, Kind, CheckedTemps);
   }
   if (!Value.hasValue()) {
     if (SubobjectDecl) {
@@ -11745,10 +11751,9 @@ static bool EvaluateReflectionMetafunctionBuiltin(EvalInfo &Info,
 //
 // A pointer or borrow to a slice, '[T; dyn]^' or '[T; dyn]*', is a pointer to
 // the first element and a number of elements. While it is evaluated it is an
-// array APValue of those two. There are two exceptions, which are lvalues
-// and can be the result of a constant expression: a null pointer, and the
-// borrow in a std2::string_constant, which is the lvalue of its string
-// literal; code generation reads the pair from that.
+// array APValue of those two, which code generation emits as the pair. There
+// are two exceptions, which are lvalues: a null pointer, and the borrow in a
+// std2::string_constant, which is the lvalue of its string literal.
 //===----------------------------------------------------------------------===//
 
 /// What a pointer or a Safe C++ borrow points to; null for other types.

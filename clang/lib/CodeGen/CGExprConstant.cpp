@@ -2651,6 +2651,31 @@ ConstantLValueEmitter::VisitMaterializeTemporaryExpr(
 llvm::Constant *
 ConstantEmitter::tryEmitPrivate(const APValue &Value, QualType DestType,
                                 bool EnablePtrAuthFunctionTypeDiscrimination) {
+  // A pointer or borrow to a Safe C++ slice: the constant evaluator gives the
+  // pointer to the first element and the number of elements.
+  if (Value.isArray() && !DestType->isArrayType() &&
+      DestType->isSafeCxxFatPointerType() &&
+      Value.getArrayInitializedElts() == 2) {
+    QualType Pointee = DestType->getAs<BorrowType>()
+                           ? DestType->castAs<BorrowType>()->getPointeeType()
+                           : DestType->getPointeeType();
+    auto *FatTy = dyn_cast<llvm::StructType>(
+        CGM.getTypes().ConvertTypeForMem(DestType));
+    if (!Pointee->isSafeCxxSliceType() || !FatTy ||
+        FatTy->getNumElements() != 2)
+      return nullptr;
+    llvm::Constant *Data = tryEmitPrivate(
+        Value.getArrayInitializedElt(0),
+        CGM.getContext().getPointerType(
+            CGM.getContext().getSafeCxxSliceElementType(Pointee)));
+    if (!Data)
+      return nullptr;
+    return llvm::ConstantStruct::get(
+        FatTy, {Data, llvm::ConstantInt::get(
+                          CGM.SizeTy, Value.getArrayInitializedElt(1)
+                                          .getInt()
+                                          .getZExtValue())});
+  }
   switch (Value.getKind()) {
   case APValue::None:
   case APValue::Indeterminate:
