@@ -16,6 +16,9 @@
 # checked with the two programs in safecxx-smoke/; the Linux one in a job of
 # its own, on a newer distribution than the one it is built on.
 #
+# FileCheck and split-file are in each package because the Safe C++ test
+# suite, which is a repository of its own, runs them.
+#
 # A first run may be stopped by the time limit before it has built
 # everything. Run it again with the same version: the files it compiled are
 # kept, and no release is made until a run finishes.
@@ -137,7 +140,8 @@ jobs:
             -DLLVM_ENABLE_ZSTD=OFF \
             -DLLVM_ENABLE_LIBXML2=OFF \
             -DLLVM_ENABLE_LIBEDIT=OFF \
-            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;clangd;clang-tidy;clang-format"
+            -DLLVM_INSTALL_UTILS=ON \
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;clangd;clang-tidy;clang-format;FileCheck;split-file"
 
       # The build is stopped before the job's own limit, so that the cache is
       # still saved: a run that is stopped has compiled most of the files, and
@@ -165,6 +169,8 @@ jobs:
           "$PACKAGE/bin/clang-tidy" --version
           "$PACKAGE/bin/clangd" --version
           "$PACKAGE/bin/clang-format" --version
+          "$PACKAGE/bin/FileCheck" --version
+          "$PACKAGE/bin/split-file" --version
 
       - name: Pack
         run: |
@@ -300,7 +306,8 @@ jobs:
             -DLLVM_ENABLE_ZLIB=OFF ^
             -DLLVM_ENABLE_ZSTD=OFF ^
             -DLLVM_ENABLE_LIBXML2=OFF ^
-            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;clangd;clang-tidy;clang-format" || exit /b 1
+            -DLLVM_INSTALL_UTILS=ON ^
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;clangd;clang-tidy;clang-format;FileCheck;split-file" || exit /b 1
 
       # Stopped before the job's own limit, as on Linux.
       - name: Build and install
@@ -369,6 +376,8 @@ jobs:
           "%PACKAGE%\bin\clang-tidy" --version || exit /b 1
           "%PACKAGE%\bin\clangd" --version || exit /b 1
           "%PACKAGE%\bin\clang-format" --version || exit /b 1
+          "%PACKAGE%\bin\FileCheck" --version || exit /b 1
+          "%PACKAGE%\bin\split-file" --version || exit /b 1
           python "%PACKAGE%\share\safecxx\safecxx-migrate\safecxx_migrate.py" --help > nul || exit /b 1
           python "%PACKAGE%\share\safecxx\safecxx-progress\safecxx_progress.py" --help > nul || exit /b 1
           python "%PACKAGE%\share\safecxx\safecxx-unsafe-audit\safecxx_unsafe_audit.py" --help > nul || exit /b 1
