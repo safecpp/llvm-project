@@ -1746,6 +1746,16 @@ static bool EvaluatePointer(const Expr *E, LValue &Result, EvalInfo &Info,
 static bool EvaluateMemberPointer(const Expr *E, MemberPtr &Result,
                                   EvalInfo &Info);
 static bool EvaluateTemporary(const Expr *E, LValue &Result, EvalInfo &Info);
+static bool isSafeCxxSlicePointerType(QualType T);
+static bool EvaluateSafeCxxSlicePointer(const Expr *E, APValue &Result,
+                                        EvalInfo &Info);
+static bool EvaluateSafeCxxSliceLValue(const Expr *E, LValue &Data,
+                                       uint64_t &Length, EvalInfo &Info);
+static bool getSafeCxxSlicePointer(EvalInfo &Info, const Expr *E,
+                                   const APValue &V, LValue &Data,
+                                   uint64_t &Length);
+static bool enterSafeCxxArray(EvalInfo &Info, const Expr *E, LValue &LV,
+                              QualType T, uint64_t &Length);
 static bool EvaluateInteger(const Expr *E, APSInt &Result, EvalInfo &Info);
 static bool EvaluateIntegerOrLValue(const Expr *E, APValue &Result,
                                     EvalInfo &Info);
@@ -2512,6 +2522,16 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
                                   const FieldDecl *SubobjectDecl,
                                   CheckedTemporaries &CheckedTemps,
                                   bool IsCompleteClass) {
+  // A pointer or borrow to a Safe C++ slice is a pair of values while it is
+  // evaluated, which nothing outside the evaluator understands: it can be
+  // used in a constant expression, and can't be the result of one.
+  if (Value.isArray() && isSafeCxxSlicePointerType(Type)) {
+    // Reading one that is fully initialized is fine.
+    if (CERK == CheckEvaluationResultKind::FullyInitialized)
+      return true;
+    Info.FFDiag(DiagLoc, diag::note_invalid_subexpr_in_const_expr);
+    return false;
+  }
   if (!Value.hasValue()) {
     if (SubobjectDecl) {
       Info.FFDiag(DiagLoc, diag::note_constexpr_uninitialized)
@@ -9792,6 +9812,13 @@ static bool EvaluateLValue(const Expr *E, LValue &Result, EvalInfo &Info,
   assert(!E->isValueDependent());
   assert(E->isGLValue() || E->getType()->isFunctionType() ||
          E->getType()->isVoidType() || isa<ObjCSelectorExpr>(E->IgnoreParens()));
+  // An lvalue can't say how long a Safe C++ slice is. What uses a slice
+  // (its length, an element, a borrow of it) evaluates it with
+  // EvaluateSafeCxxSliceLValue.
+  if (E->getType()->isSafeCxxSliceType()) {
+    Info.FFDiag(E);
+    return false;
+  }
   return LValueExprEvaluator(Info, Result, InvalidBaseOK).Visit(E);
 }
 
@@ -10086,11 +10113,27 @@ bool LValueExprEvaluator::VisitExtVectorElementExpr(
 }
 
 bool LValueExprEvaluator::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
-  // A slice's elements are reached through a fat pointer, which the
-  // evaluator cannot form.
-  if (E->getBase()->getType()->isSveVLSBuiltinType() ||
-      E->getBase()->getType()->isSafeCxxSliceType())
+  if (E->getBase()->getType()->isSveVLSBuiltinType())
     return Error(E);
+
+  // An element of a Safe C++ slice. An index outside the slice ends the
+  // program when it runs, so it is not a constant expression.
+  if (E->getBase()->getType()->isSafeCxxSliceType()) {
+    uint64_t Length = 0;
+    if (!EvaluateSafeCxxSliceLValue(E->getBase(), Result, Length, Info))
+      return false;
+    APSInt Index;
+    if (!EvaluateInteger(E->getIdx(), Index, Info))
+      return false;
+    if (Index.isNegative() || Index.getActiveBits() > 64 ||
+        Index.getZExtValue() >= Length) {
+      Info.FFDiag(E, diag::note_constexpr_array_index)
+          << toString(Index, 10) << /*array*/ 0
+          << static_cast<unsigned>(std::min<uint64_t>(Length, UINT_MAX));
+      return false;
+    }
+    return HandleLValueArrayAdjustment(Info, E, Result, E->getType(), Index);
+  }
 
   APSInt Index;
   bool Success = true;
@@ -10327,6 +10370,19 @@ public:
   bool VisitUnaryBorrow(const UnaryOperator *E) {
     return evaluateLValue(E->getSubExpr(), Result);
   }
+  // 'x~as_pointer': the first element of a Safe C++ slice or array.
+  bool VisitUnaryAsPointer(const UnaryOperator *E) {
+    const Expr *Sub = E->getSubExpr();
+    if (Sub->getType()->isSafeCxxSliceType()) {
+      uint64_t Length = 0;
+      return EvaluateSafeCxxSliceLValue(Sub, Result, Length, Info);
+    }
+    uint64_t Length = 0;
+    if (!evaluateLValue(Sub, Result))
+      return false;
+    return enterSafeCxxArray(Info, E, Result, Sub->getType(), Length) ||
+           Error(E);
+  }
   bool VisitUnaryBorrowConst(const UnaryOperator *E) {
     return evaluateLValue(E->getSubExpr(), Result);
   }
@@ -10447,6 +10503,14 @@ static bool EvaluatePointer(const Expr* E, LValue& Result, EvalInfo &Info,
                             bool InvalidBaseOK) {
   assert(!E->isValueDependent());
   assert(E->isPRValue() && E->getType()->hasPointerRepresentation());
+  // Of a pointer or borrow to a Safe C++ slice, the pointer to its first
+  // element: what a comparison of two of them compares.
+  if (isSafeCxxSlicePointerType(E->getType())) {
+    APValue Slice;
+    uint64_t Length = 0;
+    return EvaluateSafeCxxSlicePointer(E, Slice, Info) &&
+           getSafeCxxSlicePointer(Info, E, Slice, Result, Length);
+  }
   return PointerExprEvaluator(Info, Result, InvalidBaseOK).Visit(E);
 }
 
@@ -11546,6 +11610,218 @@ static bool EvaluateReflectionMetafunctionBuiltin(EvalInfo &Info,
   default:
     llvm_unreachable("unknown metafunction builtin");
   }
+}
+
+//===----------------------------------------------------------------------===//
+// Safe C++ Slice Pointer Evaluation
+//
+// A pointer or borrow to a slice, '[T; dyn]^' or '[T; dyn]*', is a pointer to
+// the first element and a number of elements. While it is evaluated it is an
+// array APValue of those two. There are two exceptions, which are lvalues
+// and can be the result of a constant expression: a null pointer, and the
+// borrow in a std2::string_constant, which is the lvalue of its string
+// literal; code generation reads the pair from that.
+//===----------------------------------------------------------------------===//
+
+/// What a pointer or a Safe C++ borrow points to; null for other types.
+static QualType getPointerOrBorrowPointee(QualType T) {
+  if (const auto *PT = T->getAs<PointerType>())
+    return PT->getPointeeType();
+  if (const auto *BT = T->getAs<BorrowType>())
+    return BT->getPointeeType();
+  return QualType();
+}
+
+static bool isSafeCxxSlicePointerType(QualType T) {
+  QualType Pointee = getPointerOrBorrowPointee(T);
+  return !Pointee.isNull() && Pointee->isSafeCxxSliceType();
+}
+
+/// Moves \p LV from an array of type \p T to its first element, and gives
+/// the number of elements. A Safe C++ array '[T; N]' is a class whose one
+/// member is the built-in array.
+static bool enterSafeCxxArray(EvalInfo &Info, const Expr *E, LValue &LV,
+                              QualType T, uint64_t &Length) {
+  const ConstantArrayType *CAT = Info.Ctx.getAsConstantArrayType(T);
+  if (!CAT) {
+    QualType Element;
+    const RecordDecl *RD = T->getAsRecordDecl();
+    if (!RD || !Info.Ctx.getSafeCxxArrayElements(T, Element, Length) ||
+        RD->field_empty())
+      return false;
+    const FieldDecl *Elements = *RD->field_begin();
+    CAT = Info.Ctx.getAsConstantArrayType(Elements->getType());
+    if (!CAT || !HandleLValueMember(Info, E, LV, Elements))
+      return false;
+  }
+  LV.addArray(Info, E, CAT);
+  Length = CAT->getZExtSize();
+  return true;
+}
+
+static void makeSafeCxxSlicePointer(EvalInfo &Info, const LValue &Data,
+                                    uint64_t Length, APValue &Result) {
+  Result = APValue(APValue::UninitArray(), 2, 2);
+  Data.moveInto(Result.getArrayInitializedElt(0));
+  Result.getArrayInitializedElt(1) = APValue(
+      APSInt(APInt(Info.Ctx.getTypeSize(Info.Ctx.getSizeType()), Length),
+             /*isUnsigned=*/true));
+}
+
+/// The parts of the value of a pointer or borrow to a slice.
+static bool getSafeCxxSlicePointer(EvalInfo &Info, const Expr *E,
+                                   const APValue &V, LValue &Data,
+                                   uint64_t &Length) {
+  if (V.isArray() && V.getArrayInitializedElts() == 2 &&
+      V.getArrayInitializedElt(0).isLValue() &&
+      V.getArrayInitializedElt(1).isInt()) {
+    Data.setFrom(Info.Ctx, V.getArrayInitializedElt(0));
+    Length = V.getArrayInitializedElt(1).getInt().getZExtValue();
+    return true;
+  }
+  if (V.isLValue() && V.isNullPointer()) {
+    Data.setFrom(Info.Ctx, V);
+    Length = 0;
+    return true;
+  }
+  // The text of a string literal, without its terminating null.
+  if (V.isLValue())
+    if (const auto *SL = dyn_cast_or_null<StringLiteral>(
+            V.getLValueBase().dyn_cast<const Expr *>());
+        SL && V.hasLValuePath() && V.getLValuePath().empty()) {
+      Data.setFrom(Info.Ctx, V);
+      Data.addArray(Info, E,
+                    Info.Ctx.getAsConstantArrayType(SL->getType()));
+      Length = SL->getLength();
+      return true;
+    }
+  Info.FFDiag(E);
+  return false;
+}
+
+namespace {
+class SafeCxxSlicePointerExprEvaluator
+    : public ExprEvaluatorBase<SafeCxxSlicePointerExprEvaluator> {
+  APValue &Result;
+
+public:
+  SafeCxxSlicePointerExprEvaluator(EvalInfo &Info, APValue &Result)
+      : ExprEvaluatorBaseTy(Info), Result(Result) {}
+
+  bool Success(const APValue &V, const Expr *E) {
+    Result = V;
+    return true;
+  }
+  bool Success(const LValue &Data, uint64_t Length) {
+    makeSafeCxxSlicePointer(Info, Data, Length, Result);
+    return true;
+  }
+  bool ZeroInitialization(const Expr *E) {
+    LValue Null;
+    Null.setNull(Info.Ctx, E->getType());
+    Null.moveInto(Result);
+    return true;
+  }
+
+  bool VisitCastExpr(const CastExpr *E);
+  bool VisitCallExpr(const CallExpr *E);
+  // The address or a borrow of a slice is the slice's pointer.
+  bool visitSlice(const Expr *Slice) {
+    LValue Data;
+    uint64_t Length = 0;
+    return EvaluateSafeCxxSliceLValue(Slice, Data, Length, Info) &&
+           Success(Data, Length);
+  }
+  bool VisitUnaryAddrOf(const UnaryOperator *E) {
+    return visitSlice(E->getSubExpr());
+  }
+  bool VisitUnaryBorrow(const UnaryOperator *E) {
+    return visitSlice(E->getSubExpr());
+  }
+  bool VisitUnaryBorrowConst(const UnaryOperator *E) {
+    return visitSlice(E->getSubExpr());
+  }
+};
+} // end anonymous namespace
+
+static bool EvaluateSafeCxxSlicePointer(const Expr *E, APValue &Result,
+                                        EvalInfo &Info) {
+  assert(!E->isValueDependent());
+  assert(E->isPRValue() && isSafeCxxSlicePointerType(E->getType()));
+  return SafeCxxSlicePointerExprEvaluator(Info, Result).Visit(E);
+}
+
+/// Evaluates a glvalue of slice type: where its elements are and how many.
+static bool EvaluateSafeCxxSliceLValue(const Expr *E, LValue &Data,
+                                       uint64_t &Length, EvalInfo &Info) {
+  assert(E->isGLValue() && E->getType()->isSafeCxxSliceType());
+  E = E->IgnoreParens();
+  // '*p' for a pointer or borrow p is the usual form. A slice has no
+  // objects of its own to name another way.
+  if (const auto *UO = dyn_cast<UnaryOperator>(E);
+      UO && UO->getOpcode() == UO_Deref &&
+      isSafeCxxSlicePointerType(UO->getSubExpr()->getType())) {
+    APValue Pointer;
+    return EvaluateSafeCxxSlicePointer(UO->getSubExpr(), Pointer, Info) &&
+           getSafeCxxSlicePointer(Info, E, Pointer, Data, Length);
+  }
+  Info.FFDiag(E);
+  return false;
+}
+
+bool SafeCxxSlicePointerExprEvaluator::VisitCastExpr(const CastExpr *E) {
+  const Expr *Sub = E->getSubExpr();
+  switch (E->getCastKind()) {
+  default:
+    return ExprEvaluatorBaseTy::VisitCastExpr(E);
+
+  case CK_NoOp:
+  case CK_BitCast:
+    if (!isSafeCxxSlicePointerType(Sub->getType()))
+      return Error(E);
+    return Visit(Sub);
+
+  case CK_NullToPointer:
+    VisitIgnoredValue(Sub);
+    return ZeroInitialization(E);
+
+  case CK_SafeCxxArrayToSlice: {
+    // A pointer or borrow to an array becomes one to all its elements.
+    QualType Pointee = getPointerOrBorrowPointee(Sub->getType());
+    LValue Array;
+    if (Pointee.isNull())
+      return Error(E);
+    if (!EvaluatePointer(Sub, Array, Info))
+      return false;
+    if (Array.isNullPointer())
+      return ZeroInitialization(E);
+    uint64_t Length = 0;
+    if (!enterSafeCxxArray(Info, E, Array, Pointee, Length))
+      return Error(E);
+    return Success(Array, Length);
+  }
+  }
+}
+
+bool SafeCxxSlicePointerExprEvaluator::VisitCallExpr(const CallExpr *E) {
+  if (E->getBuiltinCallee() != Builtin::BI__slice_pointer)
+    return ExprEvaluatorBaseTy::VisitCallExpr(E);
+  // __slice_pointer(p, n): the n elements at p, which must exist.
+  LValue Data;
+  APSInt Count;
+  if (!EvaluatePointer(E->getArg(0), Data, Info) ||
+      !EvaluateInteger(E->getArg(1), Count, Info))
+    return false;
+  uint64_t Available =
+      Data.isNullPointer() ? 0 : Data.Designator.validIndexAdjustments().second;
+  if (Count.isNegative() || Count.getActiveBits() > 64 ||
+      Count.getZExtValue() > Available) {
+    Info.FFDiag(E, diag::note_constexpr_array_index)
+        << toString(Count, 10) << /*array*/ 0
+        << static_cast<unsigned>(std::min<uint64_t>(Available, UINT_MAX));
+    return false;
+  }
+  return Success(Data, Count.getZExtValue());
 }
 
 //===----------------------------------------------------------------------===//
@@ -20493,6 +20769,22 @@ bool IntExprEvaluator::VisitUnaryOperator(const UnaryOperator *E) {
     // Address, indirect, pre/post inc/dec, etc are not valid constant exprs.
     // See C99 6.6p3.
     return Error(E);
+  case UO_Length: {
+    // 'x~length': the number of elements of a Safe C++ slice or array.
+    const Expr *Sub = E->getSubExpr();
+    if (Sub->getType()->isSafeCxxSliceType()) {
+      LValue Data;
+      uint64_t Length = 0;
+      if (!EvaluateSafeCxxSliceLValue(Sub, Data, Length, Info))
+        return false;
+      return Success(Length, E);
+    }
+    QualType Element;
+    uint64_t Length = 0;
+    if (Info.Ctx.getSafeCxxArrayElements(Sub->getType(), Element, Length))
+      return Success(Length, E);
+    return Error(E);
+  }
   case UO_Extension:
     // FIXME: Should extension allow i-c-e extension expressions in its scope?
     // If so, we could clear the diagnostic ID.
@@ -22334,6 +22626,9 @@ static bool Evaluate(APValue &Result, EvalInfo &Info, const Expr *E) {
       return false;
   } else if (T->isMetaInfoType()) {
     if (!EvaluateReflection(E, Result, Info))
+      return false;
+  } else if (isSafeCxxSlicePointerType(T)) {
+    if (!EvaluateSafeCxxSlicePointer(E, Result, Info))
       return false;
   } else if (T->hasPointerRepresentation()) {
     LValue LV;

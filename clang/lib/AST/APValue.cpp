@@ -1001,6 +1001,26 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
     return;
   }
   case APValue::Array: {
+    // A pointer or borrow to a Safe C++ slice, while it is evaluated: the
+    // pointer to its first element and the number of elements.
+    if (!Ty->isArrayType() && Ty->isSafeCxxFatPointerType() &&
+        getArrayInitializedElts() == 2) {
+      QualType Slice;
+      if (const auto *BT = Ty->getAs<BorrowType>())
+        Slice = BT->getPointeeType();
+      else if (const auto *PT = Ty->getAs<PointerType>())
+        Slice = PT->getPointeeType();
+      Out << '{';
+      if (const auto *ST = Slice.isNull() ? nullptr
+                                          : Slice->getAs<SafeCxxSliceType>();
+          ST && Ctx)
+        getArrayInitializedElt(0).printPretty(
+            Out, Policy, Ctx->getPointerType(ST->getElementType()), Ctx);
+      else
+        Out << "...";
+      Out << ", " << getArrayInitializedElt(1).getInt() << '}';
+      return;
+    }
     const ArrayType *AT = Ty->castAsArrayTypeUnsafe();
     unsigned N = getArrayInitializedElts();
     if (N != 0 && TryPrintAsStringLiteral(Out, Policy, AT,
