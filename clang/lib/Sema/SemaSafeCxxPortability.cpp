@@ -136,6 +136,20 @@ public:
   llvm::SetVector<const FunctionDecl *> UncheckedFunctions;
   llvm::DenseMap<const FunctionDecl *, UnsafeCount> UnsafeBlocks;
 
+  /// For a review of what the compiler doesn't check: each unsafe region of
+  /// a function, by canonical declaration. A region inside an unsafe block
+  /// is part of the block.
+  struct UnsafeRegion {
+    /// "block", "condition", "mem-initializer" or "match arm".
+    const char *Kind;
+    /// Where the region starts: the 'unsafe' of a block or a match arm, and
+    /// the condition or mem-initializer that an 'unsafe' comes before.
+    SourceLocation Loc;
+    unsigned Lines;
+  };
+  llvm::DenseMap<const FunctionDecl *, SmallVector<UnsafeRegion, 2>>
+      UnsafeRegions;
+
 private:
   Sema &S;
   bool Diagnose;
@@ -224,16 +238,77 @@ public:
     return Result;
   }
 
+  void addUnsafeRegion(const char *Kind, SourceLocation Loc,
+                       SourceRange Range) {
+    if (Collect && CountedFunction && UnsafeDepth == 0 && Loc.isValid())
+      UnsafeRegions[CountedFunction].push_back(
+          {Kind, Loc, lineCount(S.getSourceManager(), Range)});
+  }
+
   bool TraverseUnsafeStmt(UnsafeStmt *U, DataRecursionQueue * = nullptr) {
     if (Collect && CountedFunction && UnsafeDepth == 0) {
       UnsafeCount &Count = UnsafeBlocks[CountedFunction];
       ++Count.Blocks;
       Count.Lines += lineCount(S.getSourceManager(), U->getSourceRange());
     }
+    addUnsafeRegion("block", U->getUnsafeLoc(), U->getSourceRange());
     ++UnsafeDepth;
     bool Result = Base::TraverseUnsafeStmt(U);
     --UnsafeDepth;
     return Result;
+  }
+
+  /// Records the condition of a statement if 'unsafe' is written before it.
+  void addUnsafeCondition(const VarDecl *CondVar, const Expr *Cond) {
+    if (!S.isUnsafeCondition(CondVar, Cond))
+      return;
+    SourceRange Range =
+        CondVar ? CondVar->getSourceRange() : Cond->getSourceRange();
+    addUnsafeRegion("condition", Range.getBegin(), Range);
+  }
+
+  bool TraverseIfStmt(IfStmt *If, DataRecursionQueue * = nullptr) {
+    addUnsafeCondition(If->getConditionVariable(), If->getCond());
+    return Base::TraverseIfStmt(If);
+  }
+
+  bool TraverseWhileStmt(WhileStmt *While, DataRecursionQueue * = nullptr) {
+    addUnsafeCondition(While->getConditionVariable(), While->getCond());
+    return Base::TraverseWhileStmt(While);
+  }
+
+  bool TraverseSwitchStmt(SwitchStmt *Switch, DataRecursionQueue * = nullptr) {
+    addUnsafeCondition(Switch->getConditionVariable(), Switch->getCond());
+    return Base::TraverseSwitchStmt(Switch);
+  }
+
+  bool TraverseForStmt(ForStmt *For, DataRecursionQueue * = nullptr) {
+    if (For->getCond())
+      addUnsafeCondition(For->getConditionVariable(), For->getCond());
+    return Base::TraverseForStmt(For);
+  }
+
+  bool TraverseConstructorInitializer(CXXCtorInitializer *Init) {
+    bool Unsafe = Init->isWritten() && Init->getInit() &&
+                  S.Context.isSafeCxxUnsafeOperand(Init->getInit());
+    if (Unsafe)
+      addUnsafeRegion("mem-initializer", Init->getSourceRange().getBegin(),
+                      Init->getSourceRange());
+    UnsafeDepth += Unsafe;
+    bool Result = Base::TraverseConstructorInitializer(Init);
+    UnsafeDepth -= Unsafe;
+    return Result;
+  }
+
+  bool TraverseSafeCxxMatchExpr(SafeCxxMatchExpr *M,
+                                DataRecursionQueue * = nullptr) {
+    for (unsigned I = 0, N = M->getNumArms(); I != N; ++I) {
+      SafeCxxMatchExpr::Arm Arm = M->getArm(I);
+      if (Arm.UnsafeLoc.isValid() && Arm.Body)
+        addUnsafeRegion("match arm", Arm.UnsafeLoc,
+                        SourceRange(Arm.UnsafeLoc, Arm.Body->getEndLoc()));
+    }
+    return Base::TraverseSafeCxxMatchExpr(M);
   }
 
   bool VisitCXXRecordDecl(CXXRecordDecl *RD) {
@@ -733,6 +808,22 @@ public:
         Checker.UnsafeBlocks.lookup(Canon);
     J.attribute("unsafe_blocks", Unsafe.Blocks);
     J.attribute("unsafe_lines", Unsafe.Lines);
+    // Every unsafe region, for a review: conditions, mem-initializers and
+    // match arms as well as the blocks counted above.
+    if (auto Regions = Checker.UnsafeRegions.find(Canon);
+        Regions != Checker.UnsafeRegions.end()) {
+      J.attributeBegin("unsafe_regions");
+      J.arrayBegin();
+      for (const RustPortabilityChecker::UnsafeRegion &R : Regions->second) {
+        J.objectBegin();
+        J.attribute("kind", R.Kind);
+        J.attribute("location", location(R.Loc));
+        J.attribute("lines", R.Lines);
+        J.objectEnd();
+      }
+      J.arrayEnd();
+      J.attributeEnd();
+    }
     J.attribute("portable", !hasFindings(Canon));
     writeFindings(Canon);
 
