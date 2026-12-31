@@ -46,8 +46,9 @@ For a few files without a database, give the compiler flags after `--`:
 python3 safecxx_migrate.py src/a.cpp src/b.cpp -- -std=c++20 -Iinclude
 ```
 
-clang-tidy is the one in `$SAFECXX_BIN`, or `clang-tidy` on `PATH` if it has
-the Safe C++ checks; `--clang-tidy` names another. The compiler for the last
+clang-tidy is the one in `$SAFECXX_BIN`, the one of the release package the
+script is in, or `clang-tidy` on `PATH` if it has the Safe C++ checks;
+`--clang-tidy` names another. The compiler for the last
 check is the `clang++` next to it.
 
 ## What it does

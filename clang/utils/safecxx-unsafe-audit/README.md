@@ -96,8 +96,9 @@ it": its `unsafe` can go, and the compiler warns about it
 (`-Wunused-unsafe`). A region in a template isn't searched, because what its
 code does depends on the template's arguments.
 
-The compiler is the one in `$SAFECXX_BIN`, or `clang++` on `PATH` if it is a
-Safe C++ compiler; `--clang` names another. A file that doesn't compile
+The compiler is the one in `$SAFECXX_BIN`, the one of the release package
+the script is in, or `clang++` on `PATH` if it is a Safe C++ compiler;
+`--clang` names another. A file that doesn't compile
 still gives its list, as long as the compiler gets through it.
 
 ## Options

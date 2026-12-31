@@ -36,8 +36,9 @@ Safe C++ progress for /home/me/project
 followed by the same numbers for each directory, and the largest functions
 that aren't safe yet, which are the ones to do next.
 
-The compiler is the one in `$SAFECXX_BIN`, or `clang++` on `PATH` if it is a
-Safe C++ compiler; `--clang` names another. The flags of each file come from
+The compiler is the one in `$SAFECXX_BIN`, the one of the release package
+the script is in, or `clang++` on `PATH` if it is a Safe C++ compiler;
+`--clang` names another. The flags of each file come from
 the database.
 
 | Option | Effect |

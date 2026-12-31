@@ -48,10 +48,14 @@ def fail(message):
 
 
 def find_compiler(given):
-    """The Safe C++ compiler: --clang, $SAFECXX_BIN, or clang++ on PATH."""
+    """The Safe C++ compiler: --clang, $SAFECXX_BIN, the package the script is in, or PATH."""
     candidates = [given] if given else []
     if os.environ.get("SAFECXX_BIN"):
         candidates.append(os.path.join(os.environ["SAFECXX_BIN"], "clang++"))
+    # In a release package the scripts are in share/safecxx/<name>, three
+    # directories below the one that holds bin.
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                   "bin", "clang++"))
     candidates.append("clang++")
     for candidate in candidates:
         try:

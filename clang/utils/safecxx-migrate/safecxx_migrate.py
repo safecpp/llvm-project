@@ -51,10 +51,14 @@ def fail(message):
 
 
 def find_tidy(given):
-    """clang-tidy with the Safe C++ checks: --clang-tidy, $SAFECXX_BIN, or PATH."""
+    """clang-tidy with the Safe C++ checks: --clang-tidy, $SAFECXX_BIN, the package, or PATH."""
     candidates = [given] if given else []
     if os.environ.get("SAFECXX_BIN"):
         candidates.append(os.path.join(os.environ["SAFECXX_BIN"], "clang-tidy"))
+    # In a release package the scripts are in share/safecxx/<name>, three
+    # directories below the one that holds bin.
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                   "bin", "clang-tidy"))
     candidates.append("clang-tidy")
     for candidate in candidates:
         try:
