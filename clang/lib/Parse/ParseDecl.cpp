@@ -6796,10 +6796,13 @@ void Parser::ParseDeclaratorInternal(Declarator &D,
                               !D.mayOmitIdentifier());
     D.ExtendWithDeclSpec(DS);
 
-    // The lifetime argument of a Safe C++ borrow, as in 'int^/a'.
+    // The lifetime argument of a Safe C++ borrow, as in 'int^/a'. A '/'
+    // after the '^' of a declarator can only begin one, so a '/' with no
+    // name after it is diagnosed as a lifetime argument.
     bool IsBorrow = Kind == tok::caret && isSafeCxxSafetyOn(Loc);
     std::optional<ParsedLifetimeArg> BorrowLifetime;
-    if (IsBorrow && isSafeCxxLifetimeArgStart()) {
+    if (IsBorrow && Tok.is(tok::slash) &&
+        isSafeCxxSafetyOn(Tok.getLocation())) {
       ParsedLifetimeArg Arg;
       if (ParseSafeCxxLifetimeArg(Arg))
         BorrowLifetime = Arg;

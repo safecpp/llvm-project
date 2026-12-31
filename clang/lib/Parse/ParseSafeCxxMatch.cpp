@@ -309,7 +309,11 @@ Parser::ParseSafeCxxMatchArms(SourceLocation MatchLoc, SourceLocation LParenLoc,
       // that of its last statement. The ';' after it may be left out.
       if (!getCurScope()->getFnParent() && !getCurScope()->getBlockParent()) {
         Diag(Tok, diag::err_safecxx_match_block_outside_function);
-        SkipUntil(tok::r_brace);
+        // Skip the block alone. SkipUntil from its '{' would pass the block
+        // and stop after the next '}', which closes the match.
+        BalancedDelimiterTracker Block(*this, tok::l_brace);
+        Block.consumeOpen();
+        Block.skipToEnd();
         TryConsumeToken(tok::semi);
         Invalid = true;
         continue;
