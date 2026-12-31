@@ -9152,6 +9152,24 @@ public:
 
   bool handleCallExpr(const CallExpr *E, APValue &Result,
                      const LValue *ResultSlot) {
+    // Safe C++ __rel_read(p) has the value of *p, which isn't used again,
+    // and __rel_write(p, v) puts v there. As for 'rel x', an object with a
+    // destructor isn't followed: the place it left would have to skip it.
+    if (unsigned Builtin = E->getBuiltinCallee();
+        Builtin == Builtin::BI__rel_read || Builtin == Builtin::BI__rel_write) {
+      QualType T = E->getArg(0)->getType()->getPointeeType();
+      LValue Place;
+      if (T.isNull() || T.isDestructedType())
+        return Error(E);
+      if (!EvaluatePointer(E->getArg(0), Place, Info))
+        return false;
+      if (Builtin == Builtin::BI__rel_read)
+        return handleLValueToRValueConversion(Info, E, T, Place, Result);
+      APValue Value;
+      return Evaluate(Value, Info, E->getArg(1)) &&
+             handleAssignment(Info, E, Place, T, Value);
+    }
+
     CallScopeRAII CallScope(Info);
 
     const Expr *Callee = E->getCallee()->IgnoreParens();

@@ -279,7 +279,7 @@ public:
 
 private:
   [[noreturn, safety::panic(panic_code::generic)]]
-  static
+  constexpr static
   void panic_impl(string_constant<char> msg, source_location loc = source_location::current()) safe
   {
     const [char; dyn]^ text = msg.text();
@@ -299,7 +299,7 @@ private:
     }
   }
 
-  static
+  constexpr static
   size_type verify_utf(const [char; dyn]^/a str) noexcept safe
   {
     static_assert(sizeof(char) == sizeof(char8_t));
@@ -386,7 +386,7 @@ private:
     return idx;
   }
 
-  static
+  constexpr static
   size_type verify_utf(const [char8_t; dyn]^/a str) noexcept safe
   {
     unsafe {
@@ -397,7 +397,7 @@ private:
     return verify_utf(s);
   }
 
-  static
+  constexpr static
   size_type verify_utf(const [char16_t; dyn]^/a str) noexcept safe
   {
     size_type idx = 0;
@@ -428,7 +428,7 @@ private:
     return idx;
   }
 
-  static
+  constexpr static
   size_type verify_utf(const [char32_t; dyn]^/a str) noexcept safe
   {
     size_type idx = 0;
@@ -447,7 +447,7 @@ private:
     return idx;
   }
 
-  static
+  constexpr static
   size_type verify_utf(const [wchar_t; dyn]^/a str) noexcept safe
   {
     if constexpr (sizeof(wchar_t) == 2) {
@@ -479,46 +479,47 @@ public:
   {
   }
 
-  basic_string_view(const [value_type; dyn]^/a str) safe
+  constexpr basic_string_view(const [value_type; dyn]^/a str) safe
     : p_(str)
   {
     auto pos = verify_utf(p_);
     if (pos != (*str)~length) panic_impl("invalid utf detected");
   }
 
-  basic_string_view(const [value_type; dyn]^/a str, no_utf_check) noexcept
+  constexpr basic_string_view(const [value_type; dyn]^/a str, no_utf_check) noexcept
     : p_(str)
   {
   }
 
-  value_type const* data(self) noexcept safe {
+  constexpr value_type const* data(self) noexcept safe {
     return (*self.p_)~as_pointer;
   }
 
-  size_type size(self) noexcept safe {
+  constexpr size_type size(self) noexcept safe {
       return (*self.p_)~length;
   }
 
-  [[nodiscard]] bool empty(self) noexcept safe {
+  [[nodiscard]] constexpr bool empty(self) noexcept safe {
     return (self.size() == 0);
   }
 
   // `!=` is derived from `==` by the language. std2 types declare no
   // operator!=: one would stop C++20 from reversing `==`, which is what lets
   // a string on the left compare with a view on the right.
-  bool operator==(self, basic_string_view rhs) noexcept safe {
+  constexpr bool operator==(self, basic_string_view rhs) noexcept safe {
     if(self.size() != rhs.size()) {
       return false;
     }
     // The view of an empty std2::string has a null data(), which memcmp
     // must not be given even for a length of zero.
     if (self.size() == 0) return true;
-    unsafe { return !std::memcmp(self.data(), rhs.data(), sizeof(value_type) * self.size()); }
+    // The builtin, which a constant expression can evaluate.
+    unsafe { return !__builtin_memcmp(self.data(), rhs.data(), sizeof(value_type) * self.size()); }
   }
 
   // Lexicographic order of the code units, compared as unsigned values (the
   // order of Rust's str): negative, zero or positive.
-  int compare(self, basic_string_view rhs) noexcept safe {
+  constexpr int compare(self, basic_string_view rhs) noexcept safe {
     using unit = std::make_unsigned_t<value_type>;
     size_type n = self.size() < rhs.size() ? self.size() : rhs.size();
     for (size_type i = 0; i < n; ++i) {
@@ -530,26 +531,26 @@ public:
     return self.size() < rhs.size() ? -1 : 1;
   }
 
-  bool operator<(self, basic_string_view rhs) noexcept safe {
+  constexpr bool operator<(self, basic_string_view rhs) noexcept safe {
     return self.compare(rhs) < 0;
   }
-  bool operator>(self, basic_string_view rhs) noexcept safe {
+  constexpr bool operator>(self, basic_string_view rhs) noexcept safe {
     return self.compare(rhs) > 0;
   }
-  bool operator<=(self, basic_string_view rhs) noexcept safe {
+  constexpr bool operator<=(self, basic_string_view rhs) noexcept safe {
     return self.compare(rhs) <= 0;
   }
-  bool operator>=(self, basic_string_view rhs) noexcept safe {
+  constexpr bool operator>=(self, basic_string_view rhs) noexcept safe {
     return self.compare(rhs) >= 0;
   }
 
-  const [value_type; dyn]^/a slice(self) noexcept safe {
+  constexpr const [value_type; dyn]^/a slice(self) noexcept safe {
     return self.p_;
   }
 
   // Whether code unit i starts a character or is the end of the text, so
   // that a view may start or end there (Rust's str::is_char_boundary).
-  bool is_char_boundary(self, size_type i) noexcept safe {
+  constexpr bool is_char_boundary(self, size_type i) noexcept safe {
     if (i >= self.size()) return i == self.size();
     auto c = self.p_[i];
     if constexpr (sizeof(value_type) == 1)
@@ -562,7 +563,7 @@ public:
 
   // The code units [pos, pos + n), with n clipped to the end of the text.
   // Panics if pos is past the end or if either end splits a character.
-  [[nodiscard]] basic_string_view/a substr(self, size_type pos, size_type n = npos) safe {
+  [[nodiscard]] constexpr basic_string_view/a substr(self, size_type pos, size_type n = npos) safe {
     if (pos > self.size()) panic_impl("substr position is out of range");
     size_type len = self.size() - pos;
     if (n < len) len = n;
@@ -576,7 +577,7 @@ public:
 
   // As substr, but none where substr panics: if pos is past the end or if
   // either end splits a character (Rust's str::get).
-  [[nodiscard]] optional<basic_string_view/a> checked_substr(self, size_type pos, size_type n = npos) noexcept safe {
+  [[nodiscard]] constexpr optional<basic_string_view/a> checked_substr(self, size_type pos, size_type n = npos) noexcept safe {
     if (pos > self.size()) return .none;
     size_type len = self.size() - pos;
     if (n < len) len = n;
@@ -591,18 +592,18 @@ public:
   // Shortens this view by its first (remove_prefix) or last (remove_suffix) n
   // code units. Panics if n is more than the size or if the view would then
   // start or end inside a character.
-  void remove_prefix(self^, size_type n) safe {
+  constexpr void remove_prefix(self^, size_type n) safe {
     self->p_ = self->substr(n).p_;
   }
 
-  void remove_suffix(self^, size_type n) safe {
+  constexpr void remove_suffix(self^, size_type n) safe {
     if (n > self->size()) panic_impl("remove_suffix of more than the size");
     self->p_ = self->substr(0, self->size() - n).p_;
   }
 
   // The position of the first occurrence of needle that starts at or after
   // pos, or npos.
-  size_type find(self, basic_string_view needle, size_type pos = 0) noexcept safe {
+  constexpr size_type find(self, basic_string_view needle, size_type pos = 0) noexcept safe {
     size_type n = self.size();
     size_type m = needle.size();
     if (m > n) return npos;
@@ -615,7 +616,7 @@ public:
   }
 
   // The position of the last occurrence of needle, or npos.
-  size_type rfind(self, basic_string_view needle) noexcept safe {
+  constexpr size_type rfind(self, basic_string_view needle) noexcept safe {
     size_type n = self.size();
     size_type m = needle.size();
     if (m > n) return npos;
@@ -627,12 +628,12 @@ public:
     return npos;
   }
 
-  bool contains(self, basic_string_view needle) noexcept safe {
+  constexpr bool contains(self, basic_string_view needle) noexcept safe {
     return self.find(needle) != npos;
   }
 
   // The position of the first code unit equal to c at or after pos, or npos.
-  size_type find(self, value_type c, size_type pos = 0) noexcept safe {
+  constexpr size_type find(self, value_type c, size_type pos = 0) noexcept safe {
     for (size_type i = pos; i < self.size(); ++i)
       if (self.p_[i] == c) return i;
     return npos;
@@ -641,7 +642,7 @@ public:
   // The text without leading (trim_start), trailing (trim_end) or both
   // kinds of ASCII white space: space, tab, newline, vertical tab, form feed
   // and carriage return.
-  [[nodiscard]] basic_string_view/a trim_start(self) noexcept safe {
+  [[nodiscard]] constexpr basic_string_view/a trim_start(self) noexcept safe {
     size_type b = 0;
     while (b < self.size() && is_space(self.p_[b])) ++b;
     unsafe {
@@ -650,7 +651,7 @@ public:
     }
   }
 
-  [[nodiscard]] basic_string_view/a trim_end(self) noexcept safe {
+  [[nodiscard]] constexpr basic_string_view/a trim_end(self) noexcept safe {
     size_type e = self.size();
     while (e > 0 && is_space(self.p_[e - 1])) --e;
     unsafe {
@@ -659,14 +660,14 @@ public:
     }
   }
 
-  [[nodiscard]] basic_string_view/a trim(self) noexcept safe {
+  [[nodiscard]] constexpr basic_string_view/a trim(self) noexcept safe {
     return self.trim_start().trim_end();
   }
 
   // The pieces of the text between occurrences of separator, in order,
   // from the result's next(): "a,,b" split at "," gives "a", "" and "b",
   // and text without the separator gives itself. An empty separator panics.
-  basic_string_split<value_type>/a split(self, basic_string_view/a separator) safe {
+  constexpr basic_string_split<value_type>/a split(self, basic_string_view/a separator) safe {
     if (separator.empty()) panic_impl("split with an empty separator");
     return basic_string_split<value_type>(self, separator);
   }
@@ -674,7 +675,7 @@ public:
   // The text before the first occurrence of separator and the text after it,
   // or none if it doesn't occur: "k=a=b" split at "=" gives "k" and "a=b". An
   // empty separator panics.
-  optional<pair<basic_string_view/a, basic_string_view/a>>
+  constexpr optional<pair<basic_string_view/a, basic_string_view/a>>
   split_once(self, basic_string_view separator) safe {
     if (separator.empty()) panic_impl("split_once with an empty separator");
     size_type i = self.find(separator);
@@ -684,7 +685,7 @@ public:
   }
 
   // As split_once, at the last occurrence of separator.
-  optional<pair<basic_string_view/a, basic_string_view/a>>
+  constexpr optional<pair<basic_string_view/a, basic_string_view/a>>
   rsplit_once(self, basic_string_view separator) safe {
     if (separator.empty()) panic_impl("rsplit_once with an empty separator");
     size_type i = self.rfind(separator);
@@ -696,25 +697,25 @@ public:
   // The words of the text, from the result's next(): the pieces between runs
   // of the ASCII white space that trim removes. No piece is empty (Rust's
   // str::split_ascii_whitespace).
-  basic_string_words<value_type>/a split_whitespace(self) noexcept safe {
+  constexpr basic_string_words<value_type>/a split_whitespace(self) noexcept safe {
     return basic_string_words<value_type>(self);
   }
 
   // The text after prefix (strip_prefix) or before suffix (strip_suffix), or
   // none if the text doesn't start or end with it.
-  optional<basic_string_view/a> strip_prefix(self, basic_string_view prefix) noexcept safe {
+  constexpr optional<basic_string_view/a> strip_prefix(self, basic_string_view prefix) noexcept safe {
     if (!self.starts_with(prefix)) return .none;
     return .some(self.substr(prefix.size()));
   }
 
-  optional<basic_string_view/a> strip_suffix(self, basic_string_view suffix) noexcept safe {
+  constexpr optional<basic_string_view/a> strip_suffix(self, basic_string_view suffix) noexcept safe {
     if (!self.ends_with(suffix)) return .none;
     return .some(self.substr(0, self.size() - suffix.size()));
   }
 
   // The text with every occurrence of from, found left to right without
   // overlap, replaced by to. An empty from panics.
-  [[nodiscard]] basic_string<value_type> replace_all(self, basic_string_view from,
+  [[nodiscard]] constexpr basic_string<value_type> replace_all(self, basic_string_view from,
                                        basic_string_view to) safe {
     if (from.empty()) panic_impl("replace_all of an empty text");
     basic_string<value_type> out{};
@@ -731,7 +732,7 @@ public:
   }
 
   // Whether every character is in the ASCII range.
-  bool is_ascii(self) noexcept safe {
+  constexpr bool is_ascii(self) noexcept safe {
     using unit = std::make_unsigned_t<value_type>;
     for (size_type i = 0; i < self.size(); ++i)
       if (static_cast<unit>(self.p_[i]) >= 0x80) return false;
@@ -742,13 +743,13 @@ public:
   // line feeds, each without its line feed and without a carriage return
   // before it. Text that ends with a line feed has no empty last line
   // (Rust's str::lines).
-  basic_string_lines<value_type>/a lines(self) noexcept safe {
+  constexpr basic_string_lines<value_type>/a lines(self) noexcept safe {
     return basic_string_lines<value_type>(self);
   }
 
   // The characters of the text as Unicode scalar values, from the result's
   // next().
-  basic_string_chars<value_type>/a chars(self) noexcept safe {
+  constexpr basic_string_chars<value_type>/a chars(self) noexcept safe {
     return basic_string_chars<value_type>(self);
   }
 
@@ -756,13 +757,13 @@ public:
   // the code units of set, and of the last such code unit; npos if there is
   // none. Meant for sets of ASCII characters: a character of several code
   // units in set matches each of its units separately.
-  size_type find_first_of(self, basic_string_view set, size_type pos = 0) noexcept safe {
+  constexpr size_type find_first_of(self, basic_string_view set, size_type pos = 0) noexcept safe {
     for (size_type i = pos; i < self.size(); ++i)
       if (set.find(self.p_[i]) != npos) return i;
     return npos;
   }
 
-  size_type find_last_of(self, basic_string_view set) noexcept safe {
+  constexpr size_type find_last_of(self, basic_string_view set) noexcept safe {
     for (size_type i = self.size(); i > 0; --i)
       if (set.find(self.p_[i - 1]) != npos) return i - 1;
     return npos;
@@ -770,13 +771,13 @@ public:
 
   // As find_first_of and find_last_of, for a code unit that equals none of
   // the code units of set.
-  size_type find_first_not_of(self, basic_string_view set, size_type pos = 0) noexcept safe {
+  constexpr size_type find_first_not_of(self, basic_string_view set, size_type pos = 0) noexcept safe {
     for (size_type i = pos; i < self.size(); ++i)
       if (set.find(self.p_[i]) == npos) return i;
     return npos;
   }
 
-  size_type find_last_not_of(self, basic_string_view set) noexcept safe {
+  constexpr size_type find_last_not_of(self, basic_string_view set) noexcept safe {
     for (size_type i = self.size(); i > 0; --i)
       if (set.find(self.p_[i - 1]) == npos) return i - 1;
     return npos;
@@ -784,11 +785,11 @@ public:
 
   // Whether the code units are well-formed UTF, which is what constructing
   // a view from them requires.
-  static bool is_valid_utf(const [value_type; dyn]^ units) noexcept safe {
+  constexpr static bool is_valid_utf(const [value_type; dyn]^ units) noexcept safe {
     return verify_utf(units) == (*units)~length;
   }
 
-  bool starts_with(self, basic_string_view prefix) noexcept safe {
+  constexpr bool starts_with(self, basic_string_view prefix) noexcept safe {
     size_type m = prefix.size();
     if (m > self.size()) return false;
     for (size_type j = 0; j < m; ++j)
@@ -796,7 +797,7 @@ public:
     return true;
   }
 
-  bool ends_with(self, basic_string_view suffix) noexcept safe {
+  constexpr bool ends_with(self, basic_string_view suffix) noexcept safe {
     size_type m = suffix.size();
     size_type n = self.size();
     if (m > n) return false;
@@ -806,7 +807,7 @@ public:
   }
 
 private:
-  static bool is_space(value_type c) noexcept safe {
+  constexpr static bool is_space(value_type c) noexcept safe {
     return c == value_type(' ') || (c >= value_type('\t') && c <= value_type('\r'));
   }
 
@@ -818,31 +819,31 @@ inline namespace literals
 inline namespace string_literals
 {
 
-inline
+constexpr inline
 auto operator""sv2(char const* p, std::size_t len) noexcept safe -> string_view/static
 {
   unsafe { return string_view(slice_from_raw_parts(p, len)); }
 }
 
-inline
+constexpr inline
 auto operator""sv2(char8_t const* p, std::size_t len) noexcept safe -> u8string_view/static
 {
   unsafe { return u8string_view(slice_from_raw_parts(p, len)); }
 }
 
-inline
+constexpr inline
 auto operator""sv2(char16_t const* p, std::size_t len) noexcept safe -> u16string_view/static
 {
   unsafe { return u16string_view(slice_from_raw_parts(p, len)); }
 }
 
-inline
+constexpr inline
 auto operator""sv2(char32_t const* p, std::size_t len) noexcept safe -> u32string_view/static
 {
   unsafe { return u32string_view(slice_from_raw_parts(p, len)); }
 }
 
-inline
+constexpr inline
 auto operator""sv2(wchar_t const* p, std::size_t len) noexcept safe -> wstring_view/static
 {
   unsafe { return wstring_view(slice_from_raw_parts(p, len)); }
@@ -938,7 +939,7 @@ inline constexpr bool relocates_as_bytes_v =
 
 // Frees what allocate_array (or a new expression for one object) gave with
 // the same alignment; p may be null.
-inline void free_array(void* p,
+constexpr inline void free_array(void* p,
                        std::size_t align = __STDCPP_DEFAULT_NEW_ALIGNMENT__) noexcept {
   if (align > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
     ::operator delete(p, std::align_val_t(align));
@@ -953,7 +954,7 @@ namespace detail {
 struct c_text {
   char* p;
 
-  c_text(const char* text, std::size_t n) noexcept
+  constexpr c_text(const char* text, std::size_t n) noexcept
     : p(static_cast<char*>(allocate_array(n + 1, 1)))
   {
     if (n != 0) std::memcpy(p, text, n);
@@ -962,7 +963,7 @@ struct c_text {
 
   // The same, but p is null if memory runs out.
   struct or_null { };
-  c_text(const char* text, std::size_t n, or_null) noexcept
+  constexpr c_text(const char* text, std::size_t n, or_null) noexcept
     : p(static_cast<char*>(try_allocate_array(n + 1, 1)))
   {
     if (!p) return;
@@ -977,7 +978,7 @@ struct c_text {
 } // namespace detail
 
 [[noreturn, safety::panic(panic_code::bounds)]]
-inline void panic_bounds(
+constexpr inline void panic_bounds(
   str msg, source_location loc = source_location::current()) noexcept safe
 {
   unsafe {
@@ -999,7 +1000,7 @@ inline void panic_bounds(
 // &mut s[begin..end]: T is const for a shared slice. A reversed range or one
 // past the end panics.
 template<class T>
-auto subslice/(a)([T; dyn]^/a s, std::size_t begin, std::size_t end)
+constexpr auto subslice/(a)([T; dyn]^/a s, std::size_t begin, std::size_t end)
   noexcept safe -> [T; dyn]^/a
 {
   if (begin > end || end > (*s)~length) panic_bounds("subslice out of range");
@@ -1008,7 +1009,7 @@ auto subslice/(a)([T; dyn]^/a s, std::size_t begin, std::size_t end)
 
 // The same for the elements of an array.
 template<class T, std::size_t N>
-auto subslice/(a)([T; N]^/a s, std::size_t begin, std::size_t end)
+constexpr auto subslice/(a)([T; N]^/a s, std::size_t begin, std::size_t end)
   noexcept safe -> [T; dyn]^/a
 {
   [T; dyn]^/a all = s;
@@ -1016,7 +1017,7 @@ auto subslice/(a)([T; N]^/a s, std::size_t begin, std::size_t end)
 }
 
 template<class T, std::size_t N>
-auto subslice/(a)(const [T; N]^/a s, std::size_t begin, std::size_t end)
+constexpr auto subslice/(a)(const [T; N]^/a s, std::size_t begin, std::size_t end)
   noexcept safe -> const [T; dyn]^/a
 {
   const [T; dyn]^/a all = s;
@@ -1035,30 +1036,30 @@ choice [[nodiscard]] expected {
   err(E);
 
   // The value; panics if this is an error (Rust's Result::unwrap).
-  T or_panic(self) noexcept safe {
+  constexpr T or_panic(self) noexcept safe {
     return match(self) -> T {
       .ok(t)  => rel t;
       .err(e) => panic("{} is err".format(expected~string));
     };
   }
 
-  [[deprecated("use or_panic()")]] T unwrap(self) noexcept safe {
+  [[deprecated("use or_panic()")]] constexpr T unwrap(self) noexcept safe {
     return (rel self).or_panic();
   }
 
-  bool is_ok(self const^) noexcept safe {
+  constexpr bool is_ok(self const^) noexcept safe {
     return match(*self) {
       .ok(_) => true;
       .err(_) => false;
     };
   }
 
-  bool is_err(self const^) noexcept safe {
+  constexpr bool is_err(self const^) noexcept safe {
     return !self.is_ok();
   }
 
   // The value; panics with msg if this is an error.
-  T expect(self, str msg) noexcept safe {
+  constexpr T expect(self, str msg) noexcept safe {
     return match(rel self) -> T {
       .ok(t)  => rel t;
       .err(e) => panic(msg);
@@ -1066,7 +1067,7 @@ choice [[nodiscard]] expected {
   }
 
   // The value, or fallback if this is an error.
-  T unwrap_or(self, T fallback) noexcept safe {
+  constexpr T unwrap_or(self, T fallback) noexcept safe {
     return match(rel self) -> T {
       .ok(t)  => rel t;
       .err(e) => rel fallback;
@@ -1074,20 +1075,20 @@ choice [[nodiscard]] expected {
   }
 
   // The error; panics if this is a value (Rust's Result::unwrap_err).
-  E err_or_panic(self) noexcept safe {
+  constexpr E err_or_panic(self) noexcept safe {
     return match(rel self) -> E {
       .ok(t)  => panic("{} is ok".format(expected~string));
       .err(e) => rel e;
     };
   }
 
-  [[deprecated("use err_or_panic()")]] E unwrap_err(self) noexcept safe {
+  [[deprecated("use err_or_panic()")]] constexpr E unwrap_err(self) noexcept safe {
     return (rel self).err_or_panic();
   }
 
   // The value passed through f; an error is kept (Rust's Result::map).
   template<class F>
-  auto map(self, F f) safe -> expected<decltype(mut f(std::declval<T>())), E> {
+  constexpr auto map(self, F f) safe -> expected<decltype(mut f(std::declval<T>())), E> {
     return match(rel self) -> expected<decltype(mut f(std::declval<T>())), E> {
       .ok(t)  => .ok(mut f(rel t));
       .err(e) => .err(rel e);
@@ -1096,7 +1097,7 @@ choice [[nodiscard]] expected {
 
   // The error passed through f; a value is kept (Rust's Result::map_err).
   template<class F>
-  auto map_err(self, F f) safe -> expected<T, decltype(mut f(std::declval<E>()))> {
+  constexpr auto map_err(self, F f) safe -> expected<T, decltype(mut f(std::declval<E>()))> {
     return match(rel self) -> expected<T, decltype(mut f(std::declval<E>()))> {
       .ok(t)  => .ok(rel t);
       .err(e) => .err(mut f(rel e));
@@ -1106,7 +1107,7 @@ choice [[nodiscard]] expected {
   // f's result for the value; an error is kept. f returns an expected with
   // the same error type (Rust's Result::and_then).
   template<class F>
-  auto and_then(self, F f) safe -> decltype(mut f(std::declval<T>())) {
+  constexpr auto and_then(self, F f) safe -> decltype(mut f(std::declval<T>())) {
     return match(rel self) -> decltype(mut f(std::declval<T>())) {
       .ok(t)  => mut f(rel t);
       .err(e) => .err(rel e);
@@ -1116,7 +1117,7 @@ choice [[nodiscard]] expected {
   // f's result for the error; a value is kept. f returns an expected with
   // the same value type (Rust's Result::or_else).
   template<class F>
-  auto or_else(self, F f) safe -> decltype(mut f(std::declval<E>())) {
+  constexpr auto or_else(self, F f) safe -> decltype(mut f(std::declval<E>())) {
     return match(rel self) -> decltype(mut f(std::declval<E>())) {
       .ok(t)  => .ok(rel t);
       .err(e) => mut f(rel e);
@@ -1125,7 +1126,7 @@ choice [[nodiscard]] expected {
 
   // The value, or f's result for the error (Rust's Result::unwrap_or_else).
   template<class F>
-  T unwrap_or_else(self, F f) safe {
+  constexpr T unwrap_or_else(self, F f) safe {
     return match(rel self) -> T {
       .ok(t)  => rel t;
       .err(e) => mut f(rel e);
@@ -1135,14 +1136,14 @@ choice [[nodiscard]] expected {
   // The value if there is one, dropping an error, and the error if there is
   // one, dropping a value (Rust's Result::ok and Result::err; the underscore
   // is there because the alternatives have those names).
-  optional<T> ok_(self) noexcept safe {
+  constexpr optional<T> ok_(self) noexcept safe {
     return match(rel self) -> optional<T> {
       .ok(t)  => .some(rel t);
       .err(_) => .none;
     };
   }
 
-  optional<E> err_(self) noexcept safe {
+  constexpr optional<E> err_(self) noexcept safe {
     return match(rel self) -> optional<E> {
       .ok(_)  => .none;
       .err(e) => .some(rel e);
@@ -1151,14 +1152,14 @@ choice [[nodiscard]] expected {
 
   // A borrow of the value or of the error, which stay where they are (Rust's
   // Result::as_ref and Result::as_mut).
-  auto as_ref(self const^) noexcept safe -> expected<const T^, const E^> {
+  constexpr auto as_ref(self const^) noexcept safe -> expected<const T^, const E^> {
     return match(*self) -> expected<const T^, const E^> {
       .ok(^const t)  => .ok(t);
       .err(^const e) => .err(e);
     };
   }
 
-  auto as_mut(self^) noexcept safe -> expected<T^, E^> {
+  constexpr auto as_mut(self^) noexcept safe -> expected<T^, E^> {
     return match(*self) -> expected<T^, E^> {
       .ok(^t)  => .ok(t);
       .err(^e) => .err(e);
@@ -1166,7 +1167,7 @@ choice [[nodiscard]] expected {
   }
 
   // Equal when both hold equal values or both hold equal errors.
-  bool operator==(self const^, expected const^ rhs) safe {
+  constexpr bool operator==(self const^, expected const^ rhs) safe {
     return match(*self) -> bool {
       .ok(a) => match(*rhs) -> bool {
         .ok(b) => a == b;
@@ -1195,7 +1196,7 @@ struct pair;
 
 // Declared here for optional's members; defined with the cells below.
 template<class T+>
-T replace/(a)(T^/a dst, T src) safe(!T~is_polymorphic || T~is_final);
+constexpr T replace/(a)(T^/a dst, T src) safe(!T~is_polymorphic || T~is_final);
 
 template<class T+>
 choice optional
@@ -1204,14 +1205,14 @@ choice optional
   [[safety::unwrap]] some(T);
 
   template<class E>
-  expected<T, E> ok_or(self, E e) noexcept safe {
+  constexpr expected<T, E> ok_or(self, E e) noexcept safe {
     return match(self) -> expected<T, E> {
       .some(t) => .ok(rel t);
       .none    => .err(rel e);
     };
   }
 
-  T expect(self, str msg) noexcept safe {
+  constexpr T expect(self, str msg) noexcept safe {
     return match(self) -> T {
       .some(t) => rel t;
       .none    => panic(msg);
@@ -1219,18 +1220,18 @@ choice optional
   }
 
   // The value; panics if this is none (Rust's Option::unwrap).
-  T or_panic(self) noexcept safe {
+  constexpr T or_panic(self) noexcept safe {
     return match(rel self) -> T {
       .some(t) => rel t;
       .none    => panic("{} is none".format(optional~string));
     };
   }
 
-  [[deprecated("use or_panic()")]] T unwrap(self) noexcept safe {
+  [[deprecated("use or_panic()")]] constexpr T unwrap(self) noexcept safe {
     return (rel self).or_panic();
   }
 
-  T unwrap_or(self, T fallback) noexcept safe {
+  constexpr T unwrap_or(self, T fallback) noexcept safe {
     return match(rel self) -> T {
       .some(t) => rel t;
       .none    => rel fallback;
@@ -1239,7 +1240,7 @@ choice optional
 
   // The value, or f() if there is none (Rust's Option::unwrap_or_else).
   template<class F>
-  T unwrap_or_else(self, F f) safe {
+  constexpr T unwrap_or_else(self, F f) safe {
     return match(rel self) -> T {
       .some(t) => rel t;
       .none    => mut f();
@@ -1249,7 +1250,7 @@ choice optional
   // The value, or f() as the error if there is none (Rust's
   // Option::ok_or_else).
   template<class F>
-  auto ok_or_else(self, F f) safe -> expected<T, decltype(mut f())> {
+  constexpr auto ok_or_else(self, F f) safe -> expected<T, decltype(mut f())> {
     return match(rel self) -> expected<T, decltype(mut f())> {
       .some(t) => .ok(rel t);
       .none    => .err(mut f());
@@ -1259,14 +1260,14 @@ choice optional
   // A borrow of the value, if there is one, which stays where it is (Rust's
   // Option::as_ref and Option::as_mut). map, and_then and the other members
   // that consume an optional can be used on the result.
-  optional<const T^> as_ref(self const^) noexcept safe {
+  constexpr optional<const T^> as_ref(self const^) noexcept safe {
     return match(*self) -> optional<const T^> {
       .some(^const x) => .some(x);
       .none => .none;
     };
   }
 
-  optional<T^> as_mut(self^) noexcept safe {
+  constexpr optional<T^> as_mut(self^) noexcept safe {
     return match(*self) -> optional<T^> {
       .some(^x) => .some(x);
       .none => .none;
@@ -1275,7 +1276,7 @@ choice optional
 
   // The value passed through f, if there is one (Rust's Option::map).
   template<class F>
-  auto map(self, F f) safe -> optional<decltype(mut f(std::declval<T>()))> {
+  constexpr auto map(self, F f) safe -> optional<decltype(mut f(std::declval<T>()))> {
     return match(rel self) -> optional<decltype(mut f(std::declval<T>()))> {
       .some(t) => .some(mut f(rel t));
       .none    => .none;
@@ -1285,7 +1286,7 @@ choice optional
   // f's optional result for the value, if there is one (Rust's
   // Option::and_then).
   template<class F>
-  auto and_then(self, F f) safe -> decltype(mut f(std::declval<T>())) {
+  constexpr auto and_then(self, F f) safe -> decltype(mut f(std::declval<T>())) {
     return match(rel self) -> decltype(mut f(std::declval<T>())) {
       .some(t) => mut f(rel t);
       .none    => .none;
@@ -1294,13 +1295,13 @@ choice optional
 
   // Puts value in place of what was there, which is returned (Rust's
   // Option::replace).
-  optional<T> replace(self^, T value) safe {
+  constexpr optional<T> replace(self^, T value) safe {
     return std2::replace<optional<T>>(self, .some(rel value));
   }
 
   // Stores value, dropping what was there, and gives it for writing (Rust's
   // Option::insert).
-  T^ insert(self^, T value) safe {
+  constexpr T^ insert(self^, T value) safe {
     *self = .some(rel value);
     return match(*self) -> T^ {
       .some(^x) => x;
@@ -1310,7 +1311,7 @@ choice optional
 
   // The value for writing; value is stored first if there was none, and
   // dropped otherwise (Rust's Option::get_or_insert).
-  T^ get_or_insert(self^, T value) safe {
+  constexpr T^ get_or_insert(self^, T value) safe {
     if (self.is_none()) *self = .some(rel value);
     return match(*self) -> T^ {
       .some(^x) => x;
@@ -1321,7 +1322,7 @@ choice optional
   // other if this holds a value, otherwise none (Rust's Option::and; the
   // underscore is there because `and` is a token in C++).
   template<class U>
-  optional<U> and_(self, optional<U> other) safe {
+  constexpr optional<U> and_(self, optional<U> other) safe {
     return match(rel self) -> optional<U> {
       .some(_) => rel other;
       .none => .none;
@@ -1329,7 +1330,7 @@ choice optional
   }
 
   // This optional if it holds a value, otherwise other (Rust's Option::or).
-  optional<T> or_(self, optional<T> other) safe {
+  constexpr optional<T> or_(self, optional<T> other) safe {
     return match(rel self) -> optional<T> {
       .some(t) => .some(rel t);
       .none => rel other;
@@ -1338,17 +1339,17 @@ choice optional
 
   // Both values as a pair if both optionals hold one (Rust's Option::zip).
   template<class U>
-  optional<pair<T, U>> zip(self, optional<U> other) safe {
+  constexpr optional<pair<T, U>> zip(self, optional<U> other) safe {
     if (self.is_none() || other.is_none()) return .none;
     return .some(pair<T, U>((rel self).or_panic(), (rel other).or_panic()));
   }
 
-  optional<T> take(self^) noexcept safe {
+  constexpr optional<T> take(self^) noexcept safe {
     return std2::replace<optional<T>>(self, .none);
   }
 
   template<class P>
-  optional<T> take_if(self^, P p) safe
+  constexpr optional<T> take_if(self^, P p) safe
   requires FnMut<P, bool, T>
   {
     return match(*self) -> optional<T> {
@@ -1361,21 +1362,21 @@ choice optional
     };
   }
 
-  bool is_some(self const^) noexcept safe {
+  constexpr bool is_some(self const^) noexcept safe {
     return match(*self) {
       .some(_) => true;
       .none => false;
     };
   }
 
-  bool is_none(self const^) noexcept safe {
+  constexpr bool is_none(self const^) noexcept safe {
     return !self.is_some();
   }
 
   // The value if there is one and keep(value) holds, none otherwise
   // (Rust's Option::filter).
   template<class F>
-  optional<T> filter(self, F keep) safe {
+  constexpr optional<T> filter(self, F keep) safe {
     return match(rel self) -> optional<T> {
       .some(t) => (
         match(mut keep(t)) -> optional<T> {
@@ -1389,7 +1390,7 @@ choice optional
   // This optional if it holds a value, otherwise f's optional result
   // (Rust's Option::or_else).
   template<class F>
-  optional<T> or_else(self, F f) safe {
+  constexpr optional<T> or_else(self, F f) safe {
     return match(rel self) -> optional<T> {
       .some(t) => .some(rel t);
       .none => mut f();
@@ -1397,7 +1398,7 @@ choice optional
   }
 
   // Equal when both are none or both hold equal values.
-  bool operator==(self const^, optional const^ rhs) safe {
+  constexpr bool operator==(self const^, optional const^ rhs) safe {
     return match(*self) -> bool {
       .some(a) => match(*rhs) -> bool {
         .some(b) => a == b;
@@ -1413,7 +1414,7 @@ choice optional
 
 interface iterator {
   typename item_type;
-  optional<item_type> next(self^) safe;
+  constexpr optional<item_type> next(self^) safe;
 };
 
 interface make_iter {
@@ -1421,9 +1422,9 @@ interface make_iter {
   typename iter_mut_type;
   typename into_iter_type;
 
-  iter_type      iter(const self^) safe;
-  iter_mut_type  iter(self^) safe;
-  into_iter_type iter(self) safe;
+  constexpr iter_type      iter(const self^) safe;
+  constexpr iter_mut_type  iter(self^) safe;
+  constexpr into_iter_type iter(self) safe;
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1440,19 +1441,19 @@ class slice_iterator/(a)
   T^/a __phantom_data;
 
 public:
-  slice_iterator([T; dyn]^/a s) noexcept safe
+  constexpr slice_iterator([T; dyn]^/a s) noexcept safe
     : p_((*s)~as_pointer), unsafe end_((*s)~as_pointer + (*s)~length)
   {
   }
 
   // The elements [p, end), which must outlive a. Not safe: nothing checks
   // the range or that another iterator does not yield the same elements.
-  slice_iterator(T* p, T* end) noexcept
+  constexpr slice_iterator(T* p, T* end) noexcept
     : p_(p), end_(end)
   {
   }
 
-  optional<T^/a> next(self^) noexcept safe {
+  constexpr optional<T^/a> next(self^) noexcept safe {
     // The ends of a range of elements of size zero (a GNU extension) are equal.
     static_assert(sizeof(T) != 0, "a slice of elements of size zero can't be iterated");
     if (self->p_ == self->end_) { return .none; }
@@ -1461,14 +1462,14 @@ public:
 
   // The last element not yet yielded, taken from the back, for
   // views::reverse.
-  optional<T^/a> next_back(self^) noexcept safe {
+  constexpr optional<T^/a> next_back(self^) noexcept safe {
     if (self->p_ == self->end_) { return .none; }
     unsafe { return .some(^*--self->end_); }
   }
 
   // The elements not yet yielded, for the whole of a; this iterator is then
   // at the end, so it yields none of them again (as Rust's mem::take).
-  auto take_rest(self^) noexcept safe -> slice_iterator<T>/a {
+  constexpr auto take_rest(self^) noexcept safe -> slice_iterator<T>/a {
     unsafe { slice_iterator<T> rest(self->p_, self->end_); }
     self->p_ = self->end_;
     return rel rest;
@@ -1480,7 +1481,7 @@ impl slice_iterator<T>: iterator
 {
   using item_type = T^;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -1497,20 +1498,20 @@ impl slice_iterator<T>: make_iter {
   using iter_mut_type = slice_iterator<T>;
   using into_iter_type = slice_iterator<T>;
 
-  iter_type iter(const self^) safe override {
+  constexpr iter_type iter(const self^) safe override {
     static_assert(__is_const(T),
                   "a slice_iterator of mutable elements can't be iterated "
                   "through a shared borrow");
     return *self;
   }
-  iter_mut_type iter(self^) safe override {
+  constexpr iter_mut_type iter(self^) safe override {
     if constexpr (__is_const(T)) {
       return *self;
     } else {
       return self.take_rest();
     }
   }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class T+>
@@ -1526,13 +1527,13 @@ impl [T; dyn] : make_iter {
   using iter_mut_type = slice_iterator<T>;
   using into_iter_type = into_iterator<T>;
 
-  iter_type iter(const self^) noexcept safe override {
+  constexpr iter_type iter(const self^) noexcept safe override {
     return slice_iterator<const T>(self);
   }
-  iter_mut_type iter(self^) noexcept safe override {
+  constexpr iter_mut_type iter(self^) noexcept safe override {
     return slice_iterator<T>(self);
   }
-  into_iter_type iter(self) safe override {
+  constexpr into_iter_type iter(self) safe override {
     static_assert(!__is_same(T, T), "a slice can't be iterated by value");
   }
 };
@@ -1547,14 +1548,14 @@ class basic_string_split/(a)
   bool done_;
 
 public:
-  basic_string_split(basic_string_view<CharT>/a text,
+  constexpr basic_string_split(basic_string_view<CharT>/a text,
                      basic_string_view<CharT>/a separator) safe
     : rest_(text), separator_(separator), done_(false)
   {
     if (separator.empty()) panic("split with an empty separator");
   }
 
-  optional<basic_string_view<CharT>/a> next(self^) safe {
+  constexpr optional<basic_string_view<CharT>/a> next(self^) safe {
     if (self->done_) return .none;
     std::size_t i = self->rest_.find(self->separator_);
     if (i == basic_string_view<CharT>::npos) {
@@ -1572,7 +1573,7 @@ impl basic_string_split<CharT>: iterator
 {
   using item_type = basic_string_view<CharT>;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -1583,9 +1584,9 @@ impl basic_string_split<CharT>: make_iter {
   using iter_mut_type = basic_string_split<CharT>;
   using into_iter_type = basic_string_split<CharT>;
 
-  iter_type      iter(const self^) safe override { return *self; }
-  iter_mut_type  iter(self^) safe override { return *self; }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return *self; }
+  constexpr iter_mut_type  iter(self^) safe override { return *self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // What basic_string_view::split_whitespace returns: the words in turn, from
@@ -1596,12 +1597,12 @@ class basic_string_words/(a)
   basic_string_view<CharT>/a rest_;
 
 public:
-  explicit basic_string_words(basic_string_view<CharT>/a text) noexcept safe
+  constexpr explicit basic_string_words(basic_string_view<CharT>/a text) noexcept safe
     : rest_(text)
   {
   }
 
-  optional<basic_string_view<CharT>/a> next(self^) noexcept safe {
+  constexpr optional<basic_string_view<CharT>/a> next(self^) noexcept safe {
     self->rest_ = self->rest_.trim_start();
     if (self->rest_.empty()) return .none;
     std::size_t i = 0;
@@ -1612,7 +1613,7 @@ public:
   }
 
 private:
-  static bool is_space(CharT c) noexcept safe {
+  constexpr static bool is_space(CharT c) noexcept safe {
     return c == CharT(' ') || (c >= CharT('\t') && c <= CharT('\r'));
   }
 };
@@ -1622,7 +1623,7 @@ impl basic_string_words<CharT>: iterator
 {
   using item_type = basic_string_view<CharT>;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -1633,9 +1634,9 @@ impl basic_string_words<CharT>: make_iter {
   using iter_mut_type = basic_string_words<CharT>;
   using into_iter_type = basic_string_words<CharT>;
 
-  iter_type      iter(const self^) safe override { return *self; }
-  iter_mut_type  iter(self^) safe override { return *self; }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return *self; }
+  constexpr iter_mut_type  iter(self^) safe override { return *self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // What basic_string_view::lines returns: the lines in turn, from next() or
@@ -1646,12 +1647,12 @@ class basic_string_lines/(a)
   basic_string_view<CharT>/a rest_;
 
 public:
-  explicit basic_string_lines(basic_string_view<CharT>/a text) noexcept safe
+  constexpr explicit basic_string_lines(basic_string_view<CharT>/a text) noexcept safe
     : rest_(text)
   {
   }
 
-  optional<basic_string_view<CharT>/a> next(self^) noexcept safe {
+  constexpr optional<basic_string_view<CharT>/a> next(self^) noexcept safe {
     if (self->rest_.empty()) return .none;
     std::size_t n = self->rest_.size();
     std::size_t i = self->rest_.find(CharT('\n'));
@@ -1679,7 +1680,7 @@ impl basic_string_lines<CharT>: iterator
 {
   using item_type = basic_string_view<CharT>;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -1690,9 +1691,9 @@ impl basic_string_lines<CharT>: make_iter {
   using iter_mut_type = basic_string_lines<CharT>;
   using into_iter_type = basic_string_lines<CharT>;
 
-  iter_type      iter(const self^) safe override { return *self; }
-  iter_mut_type  iter(self^) safe override { return *self; }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return *self; }
+  constexpr iter_mut_type  iter(self^) safe override { return *self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // What basic_string_view::chars returns: the characters in turn, from
@@ -1704,20 +1705,20 @@ class basic_string_chars/(a)
   std::size_t pos_;
 
 public:
-  explicit basic_string_chars(basic_string_view<CharT>/a text) noexcept safe
+  constexpr explicit basic_string_chars(basic_string_view<CharT>/a text) noexcept safe
     : units_(text.slice()), pos_(0)
   {
   }
 
   // The position, in code units, of the character next() gives next.
-  std::size_t position(self const^) noexcept safe {
+  constexpr std::size_t position(self const^) noexcept safe {
     return self->pos_;
   }
 
   // Decodes one character. Every code unit is read through the slice, so
   // text that isn't the well-formed UTF a view promises gives wrong
   // characters or a bounds panic, never a read outside the text.
-  optional<char32_t> next(self^) noexcept safe {
+  constexpr optional<char32_t> next(self^) noexcept safe {
     const [CharT; dyn]^/a u = self->units_;
     std::size_t n = (*u)~length;
     if (self->pos_ >= n) return .none;
@@ -1755,7 +1756,7 @@ impl basic_string_chars<CharT>: iterator
 {
   using item_type = char32_t;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -1766,15 +1767,15 @@ impl basic_string_chars<CharT>: make_iter {
   using iter_mut_type = basic_string_chars<CharT>;
   using into_iter_type = basic_string_chars<CharT>;
 
-  iter_type      iter(const self^) safe override { return *self; }
-  iter_mut_type  iter(self^) safe override { return *self; }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return *self; }
+  constexpr iter_mut_type  iter(self^) safe override { return *self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // A view of the code units if they are well-formed UTF, which the
 // constructor of basic_string_view panics about (Rust's str::from_utf8).
 template<class CharT>
-[[nodiscard]] auto checked_string_view/(a)(const [CharT; dyn]^/a units) noexcept safe
+[[nodiscard]] constexpr auto checked_string_view/(a)(const [CharT; dyn]^/a units) noexcept safe
   -> optional<basic_string_view<CharT>/a>
 {
   if (!basic_string_view<CharT>::is_valid_utf(units)) return .none;
@@ -1794,7 +1795,7 @@ class manually_drop
   T t_;
 
 public:
-  explicit
+  constexpr explicit
   manually_drop(T t) noexcept safe
     : t_(rel t)
   {
@@ -1802,17 +1803,17 @@ public:
 
   ~manually_drop() = trivial;
 
-  void destroy(self^) noexcept {
+  constexpr void destroy(self^) noexcept {
     self->t_^.~T();
   }
 
-  T const^ get(self const^) noexcept safe {
+  constexpr T const^ get(self const^) noexcept safe {
     return ^self->t_;
   }
 };
 
 template<class T+>
-void forget(T t) noexcept safe
+constexpr void forget(T t) noexcept safe
 {
   manually_drop<T>(rel t);
 }
@@ -1834,7 +1835,7 @@ public:
   {
   }
 
-  T* get(self const^) noexcept safe {
+  constexpr T* get(self const^) noexcept safe {
     unsafe { return addr self->t_; }
   }
 };
@@ -1844,7 +1845,7 @@ public:
 // were the base of an object of a derived class; hence the condition, here
 // and on swap and exchange.
 template<class T+>
-T replace/(a)(T^/a dst, T src) safe(!T~is_polymorphic || T~is_final)
+constexpr T replace/(a)(T^/a dst, T src) safe(!T~is_polymorphic || T~is_final)
 {
   unsafe {
     T result = __rel_read(addr *dst);
@@ -1863,7 +1864,7 @@ class array_into_iterator
   std::size_t next_;
 
 public:
-  explicit array_into_iterator([T; N] items) noexcept safe
+  constexpr explicit array_into_iterator([T; N] items) noexcept safe
     : items_(rel items), next_(0)
   {
   }
@@ -1880,7 +1881,7 @@ public:
     }
   }
 
-  optional<T> next(self^) noexcept safe {
+  constexpr optional<T> next(self^) noexcept safe {
     if (self->next_ == N) return .none;
     unsafe {
       T* p = const_cast<T*>((*self->items_.get())~as_pointer);
@@ -1893,7 +1894,7 @@ template<class T+, std::size_t N>
 impl array_into_iterator<T, N> : iterator {
   using item_type = T;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -1904,13 +1905,13 @@ impl array_into_iterator<T, N>: make_iter {
   using iter_mut_type = array_into_iterator<T, N>;
   using into_iter_type = array_into_iterator<T, N>;
 
-  iter_type iter(const self^) safe override {
+  constexpr iter_type iter(const self^) safe override {
     static_assert(!__is_same(T, T), "it can be iterated only by value");
   }
-  iter_mut_type iter(self^) safe override {
+  constexpr iter_mut_type iter(self^) safe override {
     static_assert(!__is_same(T, T), "it can be iterated only by value");
   }
-  into_iter_type iter(self) safe override { return rel self; }
+  constexpr into_iter_type iter(self) safe override { return rel self; }
 };
 
 // An array is the range of a ranged-for in each form: through a shared
@@ -1922,13 +1923,13 @@ impl [T; N] : make_iter {
   using iter_mut_type = slice_iterator<T>;
   using into_iter_type = array_into_iterator<T, N>;
 
-  iter_type iter(const self^) noexcept safe override {
+  constexpr iter_type iter(const self^) noexcept safe override {
     return slice_iterator<const T>(self);
   }
-  iter_mut_type iter(self^) noexcept safe override {
+  constexpr iter_mut_type iter(self^) noexcept safe override {
     return slice_iterator<T>(self);
   }
-  into_iter_type iter(self) safe override {
+  constexpr into_iter_type iter(self) safe override {
     return array_into_iterator<T, N>(rel self);
   }
 };
@@ -2412,17 +2413,17 @@ class [[unsafe::sync(false)]] cell
   {
   }
 
-  T get(self const^) safe {
+  constexpr T get(self const^) safe {
     // rely on implicit copy operator erroring out for types with non-trivial
     // destructors or types that have user-defined copy constructors
     unsafe { return cpy *self->t_.get(); }
   }
 
-  void set(self const^, T t) safe {
+  constexpr void set(self const^, T t) safe {
     unsafe { *self->t_.get() = rel t; }
   }
 
-  T replace(self const^, T t) noexcept safe {
+  constexpr T replace(self const^, T t) noexcept safe {
     unsafe { auto old = __rel_read(self->t_.get()); }
     unsafe { __rel_write(self->t_.get(), rel t); }
     return old;
@@ -2439,7 +2440,7 @@ class initializer_list/(a) {
   T* _end;
   T^/a __phantom_data;
 
-  explicit
+  constexpr explicit
   initializer_list([T; dyn]^/a data) noexcept safe :
     _cur((*data)~as_pointer),
     unsafe _end((*data)~as_pointer + (*data)~length) { }
@@ -2448,7 +2449,7 @@ public:
   // compiler-provided
   // must live in namespace std2
 
-  initializer_list() noexcept safe : _cur(nullptr), _end(nullptr) { }
+  constexpr initializer_list() noexcept safe : _cur(nullptr), _end(nullptr) { }
   initializer_list(const initializer_list&) = delete;
   // void: a reference result would need a lifetime when T is a borrow.
   void operator=(const initializer_list&) = delete;
@@ -2460,37 +2461,37 @@ public:
     unsafe { for (T* p = _cur; p != _end; ++p) p->~T(); }
   }
 
-  [T; dyn]^ slice(self^) noexcept safe {
+  constexpr [T; dyn]^ slice(self^) noexcept safe {
     return slice_from_raw_parts(self->_cur, self->size());
   }
 
-  const [T; dyn]^ slice(const self^) noexcept safe {
+  constexpr const [T; dyn]^ slice(const self^) noexcept safe {
     return slice_from_raw_parts(self->_cur, self->size());
   }
 
-  optional<T> next(self^) noexcept safe {
+  constexpr optional<T> next(self^) noexcept safe {
     if(self->_cur != self->_end)
       return .some(__rel_read(self->_cur++));
     else
       return .none;
   }
 
-  T* data(self^) noexcept safe {
+  constexpr T* data(self^) noexcept safe {
     return self->_cur;
   }
 
-  const T* data(const self^) noexcept safe {
+  constexpr const T* data(const self^) noexcept safe {
     return self->_cur;
   }
 
-  std::size_t size(const self^) noexcept safe {
+  constexpr std::size_t size(const self^) noexcept safe {
     static_assert(sizeof(T) != 0, "an initializer_list of a type of size zero");
     return (std::size_t)(self->_end - self->_cur);
   }
 
   // Unsafe call to advance. Use this after relocating data out of
   // data().
-  void advance(self^, std::size_t size) noexcept {
+  constexpr void advance(self^, std::size_t size) noexcept {
     self->_cur += static_cast<std::ptrdiff_t>(size);
   }
 };
@@ -3071,7 +3072,7 @@ inline string string_from_ascii(const char* p, std::size_t n) {
 // digits that tell any two values apart, in fixed notation. Zeros stand for
 // the digits a large whole number has after those.
 template<class T, class Make>
-auto fixed_from_scientific(const char* t, const char* end, Make make) {
+constexpr auto fixed_from_scientific(const char* t, const char* end, Make make) {
   using limits = std::numeric_limits<T>;
   // Room for the digits before the point of the largest value, or the zeros
   // after the point of the smallest, and the significant digits.
@@ -3106,7 +3107,7 @@ auto fixed_from_scientific(const char* t, const char* end, Make make) {
 // converts it to double (libc++): the shortest digits that read back as the
 // same value, in fixed notation.
 template<class Make>
-auto long_double_to_string(long double value, Make make) {
+constexpr auto long_double_to_string(long double value, Make make) {
   using limits = std::numeric_limits<long double>;
   // The shortest precision that reads back, in the form d.ddde+dd.
   char text[limits::max_digits10 + 16];
@@ -3119,7 +3120,7 @@ auto long_double_to_string(long double value, Make make) {
 
 // The decimal text of an integer.
 template<class T, class Make>
-auto integer_text(T value, Make make) {
+constexpr auto integer_text(T value, Make make) {
   // digits10 + 1 digits and a sign; __int128 needs 40.
   char buf[std::numeric_limits<T>::digits10 + 3];
   auto r = std::to_chars(buf, buf + sizeof(buf), value);
@@ -3130,7 +3131,7 @@ auto integer_text(T value, Make make) {
 // The text of a floating-point number: the shortest digits that read back
 // as the same value, never in exponent form; NaN, inf, -inf.
 template<class T, class Make>
-auto float_text(T value, Make make) {
+constexpr auto float_text(T value, Make make) {
   if (std::isnan(value)) return make("NaN", 3);
   if (std::isinf(value)) return value < 0 ? make("-inf", 4) : make("inf", 3);
 #ifdef _LIBCPP_VERSION
@@ -3156,7 +3157,7 @@ concept has_from_chars = requires(const char* p, T& value) {
 // Whether a decimal number that is out of a type's range is too large for it,
 // and not too small: whether its first digit that isn't zero stands before
 // the point, once the exponent has moved the point.
-inline bool is_too_large(const char* first, const char* last) {
+constexpr inline bool is_too_large(const char* first, const char* last) {
   std::int64_t place = 0;
   bool after_point = false;
   bool found = false;
@@ -3284,16 +3285,62 @@ enum class parse_error {
   overflow,
 };
 
+namespace detail {
+
+// parse for an integer, as a constant expression can evaluate it:
+// std::from_chars is not constexpr before C++23. The results are the same.
+template<class T>
+constexpr expected<T, parse_error> parse_integer_constant(basic_string_view<char> s) safe {
+  using U = std::make_unsigned_t<T>;
+  const [char; dyn]^ text = s.slice();
+  std::size_t const n = (*text)~length;
+  std::size_t i = 0;
+  if (n == 0) return .err(parse_error::empty);
+  if (text[0] == '+') {
+    ++i;
+    if (i != n && text[i] == '-') return .err(parse_error::invalid);
+  }
+  bool negative = false;
+  if (i != n && text[i] == '-') {
+    if (!std::is_signed_v<T>) return .err(parse_error::invalid);
+    negative = true;
+    ++i;
+  }
+  if (i == n) return .err(parse_error::invalid);
+  // The most negative value is one further from zero than the greatest.
+  U const limit = static_cast<U>(static_cast<U>(std::numeric_limits<T>::max()) +
+                                 (negative ? 1 : 0));
+  U value = 0;
+  bool overflow = false;
+  for (; i != n; ++i) {
+    char const c = text[i];
+    if (c < '0' || c > '9') return .err(parse_error::invalid);
+    U const digit = static_cast<U>(c - '0');
+    if (value > static_cast<U>((limit - digit) / 10))
+      overflow = true;
+    else
+      value = static_cast<U>(value * 10 + digit);
+  }
+  if (overflow) return .err(parse_error::overflow);
+  return .ok(static_cast<T>(negative ? static_cast<U>(U(0) - value) : value));
+}
+
+} // namespace detail
+
 // The number the whole of s spells (Rust's str::parse): an optional sign,
 // then digits for an integer; for a floating-point number also a fraction,
 // an exponent, "inf", "infinity" or "nan" in any case. Out-of-range
 // floating-point text rounds to infinity or zero, as in Rust.
 template<class T>
-expected<T, parse_error> parse(basic_string_view<char> s) safe
+constexpr expected<T, parse_error> parse(basic_string_view<char> s) safe
 requires(std::is_arithmetic_v<T> && !std::is_same_v<T, bool> &&
          !std::is_same_v<T, char>)
 {
   if (s.empty()) return .err(parse_error::empty);
+  if constexpr (std::is_integral_v<T>) {
+    if (std::is_constant_evaluated())
+      return detail::parse_integer_constant<T>(s);
+  }
   unsafe {
     const char* first = s.data();
     const char* last = first + s.size();
@@ -3337,7 +3384,7 @@ requires(std::is_arithmetic_v<T> && !std::is_same_v<T, bool> &&
 // letters a to z in either case as the digits above 9, and an optional sign
 // but no prefix such as 0x (Rust's from_str_radix). Another base panics.
 template<class T>
-expected<T, parse_error> parse(basic_string_view<char> s, int base) safe
+constexpr expected<T, parse_error> parse(basic_string_view<char> s, int base) safe
 requires(std::is_integral_v<T> && !std::is_same_v<T, bool> &&
          !std::is_same_v<T, char>)
 {
@@ -4186,7 +4233,7 @@ class ref_cell
 
     // The count is a signed int, so it panics before it would overflow,
     // as Rust's RefCell does.
-    ref(T* value, cell<int> const^/a borrow) noexcept safe
+    constexpr ref(T* value, cell<int> const^/a borrow) noexcept safe
       : value_(value)
       , borrow_(borrow)
     {
@@ -4197,7 +4244,7 @@ class ref_cell
 
     public:
 
-    ref(ref const^ rhs) safe
+    constexpr ref(ref const^ rhs) safe
       : ref(rhs.value_, rhs.borrow_)
     {
     }
@@ -4207,7 +4254,7 @@ class ref_cell
       borrow_.set(b - 1);
     }
 
-    T const^ operator*(self const^) noexcept safe {
+    constexpr T const^ operator*(self const^) noexcept safe {
       unsafe { return ^*self->value_; }
     }
   };
@@ -4220,7 +4267,7 @@ class ref_cell
     cell<int> const^/a borrow_;
     // T^/a __phantom_data;
 
-    ref_mut(T* value, cell<int> const^/a borrow) noexcept safe
+    constexpr ref_mut(T* value, cell<int> const^/a borrow) noexcept safe
       : value_(value)
       , borrow_(borrow)
     {
@@ -4237,16 +4284,16 @@ class ref_cell
       borrow_.set(b + 1);
     }
 
-    T const^ operator*(self const^) noexcept safe {
+    constexpr T const^ operator*(self const^) noexcept safe {
       unsafe { return *self->value_; }
     }
 
-    T^ operator*(self^) noexcept safe {
+    constexpr T^ operator*(self^) noexcept safe {
       unsafe { return ^*self->value_; }
     }
   };
 
-  explicit
+  constexpr explicit
   ref_cell(T t) noexcept safe
     : t_(rel t)
     , borrow_count_{0}
@@ -4255,14 +4302,14 @@ class ref_cell
 
   ref_cell(ref_cell const^) = delete;
 
-  [[nodiscard]] optional<ref> try_borrow(self const^) noexcept safe
+  [[nodiscard]] constexpr optional<ref> try_borrow(self const^) noexcept safe
   {
     auto b = self->borrow_count_.get();
     if (b < 0) return .none;
     return .some(ref{self->t_.get(), self->borrow_count_});
   }
 
-  [[nodiscard]] ref borrow(self const^) noexcept safe {
+  [[nodiscard]] constexpr ref borrow(self const^) noexcept safe {
     auto opt = self.try_borrow();
     return match(rel opt) {
       .some(b) => rel b;
@@ -4270,7 +4317,7 @@ class ref_cell
     };
   }
 
-  [[nodiscard]] optional<ref_mut> try_borrow_mut(self const^) noexcept safe
+  [[nodiscard]] constexpr optional<ref_mut> try_borrow_mut(self const^) noexcept safe
   {
     auto b = self->borrow_count_.get();
     if (b > 0) return .none;
@@ -4278,7 +4325,7 @@ class ref_cell
     return .some(ref_mut{self->t_.get(), self->borrow_count_});
   }
 
-  [[nodiscard]] ref_mut borrow_mut(self const^) noexcept safe {
+  [[nodiscard]] constexpr ref_mut borrow_mut(self const^) noexcept safe {
     auto opt = self.try_borrow_mut();
     return match(rel opt) {
       .some(b) => rel b;
@@ -4286,7 +4333,7 @@ class ref_cell
     };
   }
 
-  T^ get_mut(self^) noexcept safe {
+  constexpr T^ get_mut(self^) noexcept safe {
     unsafe { return ^*self->t_.get(); }
   }
 };
@@ -4312,14 +4359,14 @@ class ref_cell
 
 // A deep copy.
 interface cloneable {
-  self_type clone(const self^) safe;
+  constexpr self_type clone(const self^) safe;
 };
 
 // Equality. Floating-point types implement it with `==`, under which a NaN
 // is unequal to itself.
 interface equal {
-  bool eq(const self^, const self_type^ rhs) safe;
-  bool ne(const self^, const self_type^ rhs) safe { return !self.eq(rhs); }
+  constexpr bool eq(const self^, const self_type^ rhs) safe;
+  constexpr bool ne(const self^, const self_type^ rhs) safe { return !self.eq(rhs); }
 };
 
 // How one value orders against another.
@@ -4332,29 +4379,29 @@ enum class ordering : signed char {
 // A total order. Floating-point types don't implement it, because a NaN has
 // no place in one.
 interface ordered {
-  ordering cmp(const self^, const self_type^ rhs) safe;
-  bool lt(const self^, const self_type^ rhs) safe { return self.cmp(rhs) == ordering::less; }
-  bool le(const self^, const self_type^ rhs) safe { return self.cmp(rhs) != ordering::greater; }
-  bool gt(const self^, const self_type^ rhs) safe { return self.cmp(rhs) == ordering::greater; }
-  bool ge(const self^, const self_type^ rhs) safe { return self.cmp(rhs) != ordering::less; }
+  constexpr ordering cmp(const self^, const self_type^ rhs) safe;
+  constexpr bool lt(const self^, const self_type^ rhs) safe { return self.cmp(rhs) == ordering::less; }
+  constexpr bool le(const self^, const self_type^ rhs) safe { return self.cmp(rhs) != ordering::greater; }
+  constexpr bool gt(const self^, const self_type^ rhs) safe { return self.cmp(rhs) == ordering::greater; }
+  constexpr bool ge(const self^, const self_type^ rhs) safe { return self.cmp(rhs) != ordering::less; }
 };
 
 // A hash of the value. Values that are equal must hash equally. std2::hash
 // uses it for every key type without a specialization of its own.
 interface hashable {
-  std::size_t hash(const self^) safe;
+  constexpr std::size_t hash(const self^) safe;
 };
 
 // The text a person reads for the value, appended to out.
 interface display {
   // Adds the text to out. It panics if memory runs out.
-  void fmt(const self^, string^ out) safe;
+  constexpr void fmt(const self^, string^ out) safe;
 
   // As fmt, but false if memory ran out; out may then hold part of the
   // text. A type that writes with out's try_ members overrides it and
   // returns what they return; try_format then reports the failure. This
   // default reports nothing: it calls fmt, which panics.
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe {
     self.fmt(out);
     return true;
   }
@@ -4362,12 +4409,12 @@ interface display {
 
 // The value a type has when none is given: zero, empty or none.
 interface default_value {
-  static self_type make() safe;
+  constexpr static self_type make() safe;
 };
 
 // An error value that can describe itself.
 interface error {
-  string message(const self^) safe;
+  constexpr string message(const self^) safe;
 };
 
 namespace detail {
@@ -4382,7 +4429,7 @@ template<class T>
 inline constexpr bool has_ordered_impl = impl<T, ordered>;
 
 template<class T>
-bool equal_to(const T^ a, const T^ b) safe {
+constexpr bool equal_to(const T^ a, const T^ b) safe {
   if constexpr (has_equal_impl<T>)
     return impl<T, equal>::eq(a, b);
   else
@@ -4390,7 +4437,7 @@ bool equal_to(const T^ a, const T^ b) safe {
 }
 
 template<class T>
-bool less_than(const T^ a, const T^ b) safe {
+constexpr bool less_than(const T^ a, const T^ b) safe {
   if constexpr (has_ordered_impl<T>)
     return impl<T, ordered>::cmp(a, b) == ordering::less;
   else
@@ -4408,7 +4455,7 @@ concept orderable =
 enum class partial : signed char { less = -1, equal = 0, greater = 1, unordered = 2 };
 
 template<class T>
-partial partial_compare(const T^ a, const T^ b) safe {
+constexpr partial partial_compare(const T^ a, const T^ b) safe {
   if constexpr (has_ordered_impl<T>)
     return static_cast<partial>(impl<T, ordered>::cmp(a, b));
   else {
@@ -4425,9 +4472,9 @@ partial partial_compare(const T^ a, const T^ b) safe {
 // pointer. Such a borrow fits any lifetime; as a parameter of a safe function
 // it has one of its own, so a function that would keep it is rejected.
 template<class F, class X>
-bool ask(F^ f, X^ x) safe { return mut (*f)(x); }
+constexpr bool ask(F^ f, X^ x) safe { return mut (*f)(x); }
 template<class T, class F>
-bool ask_less(F^ less, const T^ a, const T^ b) safe { return mut (*less)(a, b); }
+constexpr bool ask_less(F^ less, const T^ a, const T^ b) safe { return mut (*less)(a, b); }
 
 } // namespace detail
 
@@ -5629,39 +5676,39 @@ struct pair
   {
   }
 
-  pair(pair const^ rhs) safe requires(is_clone_v<T1> && is_clone_v<T2>)
+  constexpr pair(pair const^ rhs) safe requires(is_clone_v<T1> && is_clone_v<T2>)
     : first(cpy rhs->first), second(cpy rhs->second)
   {
   }
 
-  bool operator==(self const^, pair const^ rhs) safe {
+  constexpr bool operator==(self const^, pair const^ rhs) safe {
     return self->first == rhs->first && self->second == rhs->second;
   }
 
-  detail::partial partial_order(self const^, pair const^ rhs) safe {
+  constexpr detail::partial partial_order(self const^, pair const^ rhs) safe {
     detail::partial order = detail::partial_compare<T1>(^const self->first, ^const rhs->first);
     if (order != detail::partial::equal) return order;
     return detail::partial_compare<T2>(^const self->second, ^const rhs->second);
   }
 
-  bool operator<(self const^, pair const^ rhs) safe {
+  constexpr bool operator<(self const^, pair const^ rhs) safe {
     return self.partial_order(rhs) == detail::partial::less;
   }
-  bool operator>(self const^, pair const^ rhs) safe {
+  constexpr bool operator>(self const^, pair const^ rhs) safe {
     return self.partial_order(rhs) == detail::partial::greater;
   }
-  bool operator<=(self const^, pair const^ rhs) safe {
+  constexpr bool operator<=(self const^, pair const^ rhs) safe {
     detail::partial order = self.partial_order(rhs);
     return order == detail::partial::less || order == detail::partial::equal;
   }
-  bool operator>=(self const^, pair const^ rhs) safe {
+  constexpr bool operator>=(self const^, pair const^ rhs) safe {
     detail::partial order = self.partial_order(rhs);
     return order == detail::partial::greater || order == detail::partial::equal;
   }
 };
 
 template<class T1, class T2>
-pair<T1, T2> make_pair(T1 a, T2 b) safe {
+constexpr pair<T1, T2> make_pair(T1 a, T2 b) safe {
   return pair<T1, T2>(rel a, rel b);
 }
 
@@ -5676,7 +5723,7 @@ struct is_clone<pair<T1, T2>> {
 // Exchanges two values. The borrow checker guarantees they are distinct
 // objects; the exchange is bitwise, as every relocation is.
 template<class T+>
-void swap(T^ x, T^ y) noexcept safe(!T~is_polymorphic || T~is_final) {
+constexpr void swap(T^ x, T^ y) noexcept safe(!T~is_polymorphic || T~is_final) {
   unsafe {
     T t = __rel_read(addr *x);
     __rel_write(addr *x, __rel_read(addr *y));
@@ -5687,13 +5734,13 @@ void swap(T^ x, T^ y) noexcept safe(!T~is_polymorphic || T~is_final) {
 // The smaller and the larger of two values, ordered by `<`. Equal values
 // give a, as std::min and std::max.
 template<class T>
-T min(T a, T b) safe {
+constexpr T min(T a, T b) safe {
   if (b < a) return rel b;
   return rel a;
 }
 
 template<class T>
-T max(T a, T b) safe {
+constexpr T max(T a, T b) safe {
   if (a < b) return rel b;
   return rel a;
 }
@@ -5701,7 +5748,7 @@ T max(T a, T b) safe {
 namespace detail {
 
 template<class T>
-void swap_elements(T* p, std::size_t i, std::size_t j) {
+constexpr void swap_elements(T* p, std::size_t i, std::size_t j) {
   T t = __rel_read(p + i);
   __rel_write(p + i, __rel_read(p + j));
   __rel_write(p + j, rel t);
@@ -5710,7 +5757,7 @@ void swap_elements(T* p, std::size_t i, std::size_t j) {
 // Moves the element at root down until neither of its children in [0, end)
 // orders after it.
 template<class T, class F>
-void sift_down(T* p, std::size_t root, std::size_t end, F^ less) {
+constexpr void sift_down(T* p, std::size_t root, std::size_t end, F^ less) {
   while (2 * root + 1 < end) {
     std::size_t child = 2 * root + 1;
     if (child + 1 < end && ask_less<T>(less, ^const p[child], ^const p[child + 1])) ++child;
@@ -5723,7 +5770,7 @@ void sift_down(T* p, std::size_t root, std::size_t end, F^ less) {
 // Heap sort: in place, O(n log n) comparisons in every case, no allocation
 // and no recursion. less(a, b) says whether a orders before b.
 template<class T, class F>
-void heap_sort(T* p, std::size_t n, F^ less) {
+constexpr void heap_sort(T* p, std::size_t n, F^ less) {
   for (std::size_t i = n / 2; i > 0; --i)
     sift_down(p, i - 1, n, less);
   for (std::size_t end = n; end > 1; --end) {
@@ -5735,7 +5782,7 @@ void heap_sort(T* p, std::size_t n, F^ less) {
 // Puts the count least elements first, in order. The first count positions
 // hold a heap with the greatest of them at the top.
 template<class T, class F>
-void heap_select(T* p, std::size_t n, std::size_t count, F^ less) {
+constexpr void heap_select(T* p, std::size_t n, std::size_t count, F^ less) {
   if (count == 0) return;
   for (std::size_t i = count / 2; i > 0; --i)
     sift_down(p, i - 1, count, less);
@@ -5756,7 +5803,7 @@ void heap_select(T* p, std::size_t n, std::size_t count, F^ less) {
 // sorted by heap_sort if it hasn't shrunk to one element after 2 log2(n)
 // steps. Every index stays in the range whatever less answers.
 template<class T, class F>
-void quick_select(T* p, std::size_t n, std::size_t nth, F^ less) {
+constexpr void quick_select(T* p, std::size_t n, std::size_t nth, F^ less) {
   std::size_t lo = 0;
   std::size_t hi = n;
   std::size_t steps = 0;
@@ -5803,7 +5850,7 @@ struct less_by_key
 {
   K key;
 
-  bool operator()(self^, const T^ a, const T^ b) safe {
+  constexpr bool operator()(self^, const T^ a, const T^ b) safe {
     auto ka = mut self->key(a);
     auto kb = mut self->key(b);
     return detail::less_than<decltype(ka)>(^const ka, ^const kb);
@@ -5834,7 +5881,7 @@ concept safe_on_element = requires(F f, const T^ x)
 // Reverses the order of the elements.
 template<class T>
 requires detail::mutable_element<T>
-void reverse([T; dyn]^ s) noexcept safe {
+constexpr void reverse([T; dyn]^ s) noexcept safe {
   std::size_t n = (*s)~length;
   unsafe {
     T* p = (*s)~as_pointer;
@@ -5847,7 +5894,7 @@ void reverse([T; dyn]^ s) noexcept safe {
 // of equal elements is not kept.
 template<class T>
 requires detail::mutable_element<T>
-void sort([T; dyn]^ s) safe {
+constexpr void sort([T; dyn]^ s) safe {
   std::size_t n = (*s)~length;
   auto less = [](const T^ a, const T^ b) safe { return detail::less_than<T>(a, b); };
   unsafe { detail::heap_sort((*s)~as_pointer, n, ^less); }
@@ -5857,7 +5904,7 @@ void sort([T; dyn]^ s) safe {
 // a. less must be callable in a safe context with two shared borrows.
 template<class T, class F>
 requires detail::mutable_element<T>
-void sort([T; dyn]^ s, F less) safe
+constexpr void sort([T; dyn]^ s, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t n = (*s)~length;
@@ -5870,7 +5917,7 @@ requires detail::safe_less<F, T>
 // equal keys is not kept.
 template<class T, class K>
 requires detail::mutable_element<T>
-void sort_by_key([T; dyn]^ s, K key) safe
+constexpr void sort_by_key([T; dyn]^ s, K key) safe
 requires detail::safe_on_element<K, T>
 {
   std::size_t n = (*s)~length;
@@ -5882,7 +5929,7 @@ requires detail::safe_on_element<K, T>
 // particular order. Panics if count is past the end.
 template<class T>
 requires detail::mutable_element<T>
-void partial_sort([T; dyn]^ s, std::size_t count) safe {
+constexpr void partial_sort([T; dyn]^ s, std::size_t count) safe {
   std::size_t n = (*s)~length;
   if (count > n) panic_bounds("partial_sort of more elements than the slice has");
   auto less = [](const T^ a, const T^ b) safe { return detail::less_than<T>(a, b); };
@@ -5891,7 +5938,7 @@ void partial_sort([T; dyn]^ s, std::size_t count) safe {
 
 template<class T, class F>
 requires detail::mutable_element<T>
-void partial_sort([T; dyn]^ s, std::size_t count, F less) safe
+constexpr void partial_sort([T; dyn]^ s, std::size_t count, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t n = (*s)~length;
@@ -5905,7 +5952,7 @@ requires detail::safe_less<F, T>
 // end.
 template<class T>
 requires detail::mutable_element<T>
-void nth_element([T; dyn]^ s, std::size_t nth) safe {
+constexpr void nth_element([T; dyn]^ s, std::size_t nth) safe {
   std::size_t n = (*s)~length;
   if (nth >= n) panic_bounds("nth_element out of range");
   auto less = [](const T^ a, const T^ b) safe { return detail::less_than<T>(a, b); };
@@ -5914,7 +5961,7 @@ void nth_element([T; dyn]^ s, std::size_t nth) safe {
 
 template<class T, class F>
 requires detail::mutable_element<T>
-void nth_element([T; dyn]^ s, std::size_t nth, F less) safe
+constexpr void nth_element([T; dyn]^ s, std::size_t nth, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t n = (*s)~length;
@@ -5924,7 +5971,7 @@ requires detail::safe_less<F, T>
 
 // Whether no element orders before the one in front of it.
 template<class T>
-bool is_sorted(const [T; dyn]^ s) safe {
+constexpr bool is_sorted(const [T; dyn]^ s) safe {
   std::size_t n = (*s)~length;
   for (std::size_t i = 1; i < n; ++i)
     if (detail::less_than<T>(^const s[i], ^const s[i - 1])) return false;
@@ -5932,7 +5979,7 @@ bool is_sorted(const [T; dyn]^ s) safe {
 }
 
 template<class T, class F>
-bool is_sorted(const [T; dyn]^ s, F less) safe
+constexpr bool is_sorted(const [T; dyn]^ s, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t n = (*s)~length;
@@ -5943,7 +5990,7 @@ requires detail::safe_less<F, T>
 
 // Sets every element to a copy of value (std::fill; memset for bytes).
 template<class T>
-void fill([T; dyn]^ s, const T^ value) safe requires(is_clone_v<T>) {
+constexpr void fill([T; dyn]^ s, const T^ value) safe requires(is_clone_v<T>) {
   std::size_t n = (*s)~length;
   for (std::size_t i = 0; i < n; ++i)
     s[i] = cpy *value;
@@ -5955,7 +6002,7 @@ void fill([T; dyn]^ s, const T^ value) safe requires(is_clone_v<T>) {
 // mutably. A T that holds a mutable borrow can't be copied, though its bytes
 // could.
 template<class T>
-void copy(const [T; dyn]^ src, [T; dyn]^ dst) safe
+constexpr void copy(const [T; dyn]^ src, [T; dyn]^ dst) safe
 requires(is_clone_v<T> && requires(const T^ x) { T(cpy *x); })
 {
   std::size_t n = (*src)~length;
@@ -5973,7 +6020,7 @@ requires(is_clone_v<T> && requires(const T^ x) { T(cpy *x); })
 // swap_with_slice). Panics if the slices have different lengths.
 template<class T>
 requires detail::mutable_element<T>
-void swap_ranges([T; dyn]^ a, [T; dyn]^ b) noexcept safe {
+constexpr void swap_ranges([T; dyn]^ a, [T; dyn]^ b) noexcept safe {
   std::size_t n = (*a)~length;
   if (n != (*b)~length) panic_bounds("swap_ranges of slices of different lengths");
   unsafe {
@@ -5991,7 +6038,7 @@ void swap_ranges([T; dyn]^ a, [T; dyn]^ b) noexcept safe {
 // can be written at the same time, which two calls of subslice don't allow
 // (Rust's split_at and split_at_mut). Panics if mid is past the end.
 template<class T>
-auto split_at/(a)([T; dyn]^/a s, std::size_t mid) noexcept safe
+constexpr auto split_at/(a)([T; dyn]^/a s, std::size_t mid) noexcept safe
   -> pair<[T; dyn]^/a, [T; dyn]^/a>
 {
   std::size_t n = (*s)~length;
@@ -6006,7 +6053,7 @@ auto split_at/(a)([T; dyn]^/a s, std::size_t mid) noexcept safe
 
 // As split_at, but none if mid is past the end (Rust's split_at_checked).
 template<class T>
-[[nodiscard]] auto checked_split_at/(a)([T; dyn]^/a s, std::size_t mid) noexcept safe
+[[nodiscard]] constexpr auto checked_split_at/(a)([T; dyn]^/a s, std::size_t mid) noexcept safe
   -> optional<pair<[T; dyn]^/a, [T; dyn]^/a>>
 {
   if (mid > (*s)~length) return .none;
@@ -6016,7 +6063,7 @@ template<class T>
 // As subslice, but none for a reversed range or one past the end (Rust's
 // get and get_mut with a range).
 template<class T>
-[[nodiscard]] auto checked_subslice/(a)([T; dyn]^/a s, std::size_t begin, std::size_t end)
+[[nodiscard]] constexpr auto checked_subslice/(a)([T; dyn]^/a s, std::size_t begin, std::size_t end)
   noexcept safe -> optional<[T; dyn]^/a>
 {
   if (begin > end || end > (*s)~length) return .none;
@@ -6025,7 +6072,7 @@ template<class T>
 
 // The same for the elements of an array.
 template<class T, std::size_t N>
-[[nodiscard]] auto checked_subslice/(a)([T; N]^/a s, std::size_t begin, std::size_t end)
+[[nodiscard]] constexpr auto checked_subslice/(a)([T; N]^/a s, std::size_t begin, std::size_t end)
   noexcept safe -> optional<[T; dyn]^/a>
 {
   [T; dyn]^/a all = s;
@@ -6033,7 +6080,7 @@ template<class T, std::size_t N>
 }
 
 template<class T, std::size_t N>
-[[nodiscard]] auto checked_subslice/(a)(const [T; N]^/a s, std::size_t begin, std::size_t end)
+[[nodiscard]] constexpr auto checked_subslice/(a)(const [T; N]^/a s, std::size_t begin, std::size_t end)
   noexcept safe -> optional<const [T; dyn]^/a>
 {
   const [T; dyn]^/a all = s;
@@ -6043,7 +6090,7 @@ template<class T, std::size_t N>
 // copy and swap_ranges for slices that may differ in length: if they do,
 // nothing is written and the result is false.
 template<class T>
-[[nodiscard]] bool try_copy(const [T; dyn]^ src, [T; dyn]^ dst) safe
+[[nodiscard]] constexpr bool try_copy(const [T; dyn]^ src, [T; dyn]^ dst) safe
 requires(is_clone_v<T> && requires(const T^ x) { T(cpy *x); })
 {
   if ((*src)~length != (*dst)~length) return false;
@@ -6053,7 +6100,7 @@ requires(is_clone_v<T> && requires(const T^ x) { T(cpy *x); })
 
 template<class T>
 requires detail::mutable_element<T>
-[[nodiscard]] bool try_swap_ranges([T; dyn]^ a, [T; dyn]^ b) noexcept safe {
+[[nodiscard]] constexpr bool try_swap_ranges([T; dyn]^ a, [T; dyn]^ b) noexcept safe {
   if ((*a)~length != (*b)~length) return false;
   swap_ranges(a, b);
   return true;
@@ -6063,7 +6110,7 @@ requires detail::mutable_element<T>
 // end: then the slice is left as it was and the result is false.
 template<class T>
 requires detail::mutable_element<T>
-[[nodiscard]] bool try_partial_sort([T; dyn]^ s, std::size_t count) safe {
+[[nodiscard]] constexpr bool try_partial_sort([T; dyn]^ s, std::size_t count) safe {
   if (count > (*s)~length) return false;
   partial_sort(s, count);
   return true;
@@ -6071,7 +6118,7 @@ requires detail::mutable_element<T>
 
 template<class T, class F>
 requires detail::mutable_element<T>
-[[nodiscard]] bool try_partial_sort([T; dyn]^ s, std::size_t count, F less) safe
+[[nodiscard]] constexpr bool try_partial_sort([T; dyn]^ s, std::size_t count, F less) safe
 requires detail::safe_less<F, T>
 {
   if (count > (*s)~length) return false;
@@ -6081,7 +6128,7 @@ requires detail::safe_less<F, T>
 
 template<class T>
 requires detail::mutable_element<T>
-[[nodiscard]] bool try_nth_element([T; dyn]^ s, std::size_t nth) safe {
+[[nodiscard]] constexpr bool try_nth_element([T; dyn]^ s, std::size_t nth) safe {
   if (nth >= (*s)~length) return false;
   nth_element(s, nth);
   return true;
@@ -6089,7 +6136,7 @@ requires detail::mutable_element<T>
 
 template<class T, class F>
 requires detail::mutable_element<T>
-[[nodiscard]] bool try_nth_element([T; dyn]^ s, std::size_t nth, F less) safe
+[[nodiscard]] constexpr bool try_nth_element([T; dyn]^ s, std::size_t nth, F less) safe
 requires detail::safe_less<F, T>
 {
   if (nth >= (*s)~length) return false;
@@ -6100,7 +6147,7 @@ requires detail::safe_less<F, T>
 // Element i, or none when i is past the end; s[i] panics there. T is const
 // for a shared slice, here and below (Rust's get and get_mut).
 template<class T>
-auto get/(a)([T; dyn]^/a s, std::size_t i) noexcept safe -> optional<T^/a>
+constexpr auto get/(a)([T; dyn]^/a s, std::size_t i) noexcept safe -> optional<T^/a>
 {
   if (i >= (*s)~length) return .none;
   unsafe { return .some(^*((*s)~as_pointer + i)); }
@@ -6108,13 +6155,13 @@ auto get/(a)([T; dyn]^/a s, std::size_t i) noexcept safe -> optional<T^/a>
 
 // The first element and the last one, or none for an empty slice.
 template<class T>
-auto first/(a)([T; dyn]^/a s) noexcept safe -> optional<T^/a>
+constexpr auto first/(a)([T; dyn]^/a s) noexcept safe -> optional<T^/a>
 {
   return std2::get(s, 0);
 }
 
 template<class T>
-auto last/(a)([T; dyn]^/a s) noexcept safe -> optional<T^/a>
+constexpr auto last/(a)([T; dyn]^/a s) noexcept safe -> optional<T^/a>
 {
   std::size_t n = (*s)~length;
   if (n == 0) return .none;
@@ -6123,7 +6170,7 @@ auto last/(a)([T; dyn]^/a s) noexcept safe -> optional<T^/a>
 
 // Whether an element equals value.
 template<class T>
-bool contains(const [T; dyn]^ s, const T^ value) safe {
+constexpr bool contains(const [T; dyn]^ s, const T^ value) safe {
   std::size_t n = (*s)~length;
   for (std::size_t i = 0; i < n; ++i)
     if (detail::equal_to<T>(^const s[i], value)) return true;
@@ -6140,7 +6187,7 @@ class chunks_iterator/(a)
   std::size_t size_;
   T^/a __phantom_data;
 
-  chunks_iterator(T* p, std::size_t left, std::size_t size) noexcept
+  constexpr chunks_iterator(T* p, std::size_t left, std::size_t size) noexcept
     : p_(p), left_(left), size_(size)
   {
   }
@@ -6149,13 +6196,13 @@ public:
   using item_type = [T; dyn]^/a;
 
   // Panics if size is zero.
-  chunks_iterator([T; dyn]^/a s, std::size_t size) noexcept safe
+  constexpr chunks_iterator([T; dyn]^/a s, std::size_t size) noexcept safe
     : p_((*s)~as_pointer), left_((*s)~length), size_(size)
   {
     if (size == 0) panic("chunks of size zero");
   }
 
-  optional<[T; dyn]^/a> next(self^) noexcept safe {
+  constexpr optional<[T; dyn]^/a> next(self^) noexcept safe {
     if (self->left_ == 0) return .none;
     std::size_t n = self->size_ < self->left_ ? self->size_ : self->left_;
     T* p = self->p_;
@@ -6165,7 +6212,7 @@ public:
   }
 
   // The last chunk not yet yielded, for views::reverse.
-  optional<[T; dyn]^/a> next_back(self^) noexcept safe {
+  constexpr optional<[T; dyn]^/a> next_back(self^) noexcept safe {
     if (self->left_ == 0) return .none;
     std::size_t n = self->left_ % self->size_;
     if (n == 0) n = self->size_;
@@ -6174,7 +6221,7 @@ public:
   }
 
   // The chunks not yet yielded; this iterator is then at the end.
-  auto take_rest(self^) noexcept safe -> chunks_iterator<T>/a {
+  constexpr auto take_rest(self^) noexcept safe -> chunks_iterator<T>/a {
     unsafe { chunks_iterator<T> rest(self->p_, self->left_, self->size_); }
     self->left_ = 0;
     return rel rest;
@@ -6186,7 +6233,7 @@ impl chunks_iterator<T>: iterator
 {
   using item_type = [T; dyn]^;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -6197,27 +6244,27 @@ impl chunks_iterator<T>: make_iter {
   using iter_mut_type = chunks_iterator<T>;
   using into_iter_type = chunks_iterator<T>;
 
-  iter_type iter(const self^) safe override {
+  constexpr iter_type iter(const self^) safe override {
     static_assert(__is_const(T),
                   "a chunks_iterator of mutable elements can't be iterated "
                   "through a shared borrow");
     return *self;
   }
-  iter_mut_type iter(self^) safe override {
+  constexpr iter_mut_type iter(self^) safe override {
     if constexpr (__is_const(T)) {
       return *self;
     } else {
       return self.take_rest();
     }
   }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // The slice in pieces of size elements, the last one shorter if they don't
 // divide evenly. The pieces don't overlap, so mutable ones can go to
 // different threads (Rust's chunks and chunks_mut). Panics if size is zero.
 template<class T>
-auto chunks/(a)([T; dyn]^/a s, std::size_t size) noexcept safe
+constexpr auto chunks/(a)([T; dyn]^/a s, std::size_t size) noexcept safe
   -> chunks_iterator<T>/a
 {
   return chunks_iterator<T>(s, size);
@@ -6237,12 +6284,12 @@ class split_iterator/(a)
 public:
   using item_type = [T; dyn]^/a;
 
-  split_iterator([T; dyn]^/a s, F at) safe
+  constexpr split_iterator([T; dyn]^/a s, F at) safe
     : p_((*s)~as_pointer), left_((*s)~length), done_(false), at_(rel at)
   {
   }
 
-  optional<[T; dyn]^/a> next(self^) safe {
+  constexpr optional<[T; dyn]^/a> next(self^) safe {
     if (self->done_) return .none;
     std::size_t n = self->left_;
     std::size_t i = 0;
@@ -6264,7 +6311,7 @@ impl split_iterator<T, F>: iterator
 {
   using item_type = [T; dyn]^;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -6276,13 +6323,13 @@ impl split_iterator<T, F>: make_iter {
   using into_iter_type = split_iterator<T, F>;
 
   // at may keep state, so only the iterator itself can be iterated.
-  iter_type iter(const self^) safe override {
+  constexpr iter_type iter(const self^) safe override {
     static_assert(false, "iterate a split_iterator by relocating it: 'rel it'");
   }
-  iter_mut_type iter(self^) safe override {
+  constexpr iter_mut_type iter(self^) safe override {
     static_assert(false, "iterate a split_iterator by relocating it: 'rel it'");
   }
-  into_iter_type iter(self) safe override { return rel self; }
+  constexpr into_iter_type iter(self) safe override { return rel self; }
 };
 
 // The pieces of the slice between the elements for which at(element) holds,
@@ -6291,7 +6338,7 @@ impl split_iterator<T, F>: make_iter {
 // split_mut). at must be callable in a safe context with a shared borrow.
 template<class T, class F>
 requires detail::safe_on_element<F, std::remove_const_t<T>>
-auto split/(a)([T; dyn]^/a s, F at) safe -> split_iterator<T, F>/a
+constexpr auto split/(a)([T; dyn]^/a s, F at) safe -> split_iterator<T, F>/a
 {
   return split_iterator<T, F>(s, rel at);
 }
@@ -6305,13 +6352,13 @@ class windows_iterator/(a)
 
 public:
   // Panics if size is zero.
-  windows_iterator(const [T; dyn]^/a s, std::size_t size) noexcept safe
+  constexpr windows_iterator(const [T; dyn]^/a s, std::size_t size) noexcept safe
     : rest_(s), size_(size)
   {
     if (size == 0) panic("windows of size zero");
   }
 
-  optional<const [T; dyn]^/a> next(self^) noexcept safe {
+  constexpr optional<const [T; dyn]^/a> next(self^) noexcept safe {
     const [T; dyn]^/a s = self->rest_;
     std::size_t n = (*s)~length;
     if (n < self->size_) return .none;
@@ -6320,7 +6367,7 @@ public:
   }
 
   // The last window not yet yielded, for views::reverse.
-  optional<const [T; dyn]^/a> next_back(self^) noexcept safe {
+  constexpr optional<const [T; dyn]^/a> next_back(self^) noexcept safe {
     const [T; dyn]^/a s = self->rest_;
     std::size_t n = (*s)~length;
     if (n < self->size_) return .none;
@@ -6334,7 +6381,7 @@ impl windows_iterator<T>: iterator
 {
   using item_type = const [T; dyn]^;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -6345,16 +6392,16 @@ impl windows_iterator<T>: make_iter {
   using iter_mut_type = windows_iterator<T>;
   using into_iter_type = windows_iterator<T>;
 
-  iter_type      iter(const self^) safe override { return *self; }
-  iter_mut_type  iter(self^) safe override { return *self; }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return *self; }
+  constexpr iter_mut_type  iter(self^) safe override { return *self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // Every run of size neighbouring elements, from the first; none if the slice
 // is shorter. The runs overlap, so they are for reading only (Rust's
 // windows). Panics if size is zero.
 template<class T>
-auto windows/(a)(const [T; dyn]^/a s, std::size_t size) noexcept safe
+constexpr auto windows/(a)(const [T; dyn]^/a s, std::size_t size) noexcept safe
   -> windows_iterator<T>/a
 {
   return windows_iterator<T>(s, size);
@@ -6363,7 +6410,7 @@ auto windows/(a)(const [T; dyn]^/a s, std::size_t size) noexcept safe
 // Whether the slices have the same length and equal elements (Rust's == on
 // slices).
 template<class T>
-bool equal_elements(const [T; dyn]^ a, const [T; dyn]^ b) safe {
+constexpr bool equal_elements(const [T; dyn]^ a, const [T; dyn]^ b) safe {
   std::size_t n = (*a)~length;
   if (n != (*b)~length) return false;
   for (std::size_t i = 0; i < n; ++i)
@@ -6374,13 +6421,13 @@ bool equal_elements(const [T; dyn]^ a, const [T; dyn]^ b) safe {
 // Whether s begins, or ends, with the elements of part; every slice does
 // with those of an empty one.
 template<class T>
-bool starts_with(const [T; dyn]^ s, const [T; dyn]^ part) safe {
+constexpr bool starts_with(const [T; dyn]^ s, const [T; dyn]^ part) safe {
   std::size_t n = (*part)~length;
   return n <= (*s)~length && equal_elements(subslice(s, 0, n), part);
 }
 
 template<class T>
-bool ends_with(const [T; dyn]^ s, const [T; dyn]^ part) safe {
+constexpr bool ends_with(const [T; dyn]^ s, const [T; dyn]^ part) safe {
   std::size_t n = (*s)~length;
   std::size_t m = (*part)~length;
   return m <= n && equal_elements(subslice(s, n - m, n), part);
@@ -6388,7 +6435,7 @@ bool ends_with(const [T; dyn]^ s, const [T; dyn]^ part) safe {
 
 namespace detail {
 template<class T, std::size_t N, std::size_t... I>
-[T; N] slice_to_array(const [T; dyn]^ s, std::index_sequence<I...>) safe {
+constexpr [T; N] slice_to_array(const [T; dyn]^ s, std::index_sequence<I...>) safe {
   return [T; N] { cpy s[I]... };
 }
 } // namespace detail
@@ -6396,7 +6443,7 @@ template<class T, std::size_t N, std::size_t... I>
 // A copy of the elements as an array of N, or none if the slice doesn't have
 // exactly N (Rust's <[T; N]>::try_from).
 template<std::size_t N, class T>
-auto to_array(const [T; dyn]^ s) safe -> optional<[T; N]>
+constexpr auto to_array(const [T; dyn]^ s) safe -> optional<[T; N]>
   requires(is_clone_v<T> && N != 0)
 {
   if ((*s)~length != N) return .none;
@@ -6405,7 +6452,7 @@ auto to_array(const [T; dyn]^ s) safe -> optional<[T; N]>
 
 // The position of the first element equal to value.
 template<class T>
-optional<std::size_t> find(const [T; dyn]^ s, const T^ value) safe {
+constexpr optional<std::size_t> find(const [T; dyn]^ s, const T^ value) safe {
   std::size_t n = (*s)~length;
   for (std::size_t i = 0; i < n; ++i)
     if (detail::equal_to<T>(^const s[i], value)) return .some(i);
@@ -6415,7 +6462,7 @@ optional<std::size_t> find(const [T; dyn]^ s, const T^ value) safe {
 // The position of the first place where part occurs in s as a run of equal
 // elements; an empty part occurs at the start.
 template<class T>
-optional<std::size_t> search(const [T; dyn]^ s, const [T; dyn]^ part) safe {
+constexpr optional<std::size_t> search(const [T; dyn]^ s, const [T; dyn]^ part) safe {
   std::size_t n = (*s)~length;
   std::size_t m = (*part)~length;
   for (std::size_t i = 0; m <= n && i <= n - m; ++i)
@@ -6426,7 +6473,7 @@ optional<std::size_t> search(const [T; dyn]^ s, const [T; dyn]^ part) safe {
 // The first position where a and b differ, which is the length of the
 // shorter one if the longer one starts with it; none if they are equal.
 template<class T>
-optional<std::size_t> mismatch(const [T; dyn]^ a, const [T; dyn]^ b) safe {
+constexpr optional<std::size_t> mismatch(const [T; dyn]^ a, const [T; dyn]^ b) safe {
   std::size_t n = (*a)~length;
   std::size_t m = (*b)~length;
   std::size_t i = 0;
@@ -6439,7 +6486,7 @@ optional<std::size_t> mismatch(const [T; dyn]^ a, const [T; dyn]^ b) safe {
 // one for which it is false: the position of the first of the latter, which
 // is the length when there is none (Rust's partition_point).
 template<class T, class P>
-std::size_t partition_point(const [T; dyn]^ s, P pred) safe
+constexpr std::size_t partition_point(const [T; dyn]^ s, P pred) safe
 requires detail::safe_on_element<P, T>
 {
   std::size_t lo = 0;
@@ -6457,7 +6504,7 @@ requires detail::safe_on_element<P, T>
 // In a slice sorted by `<`: the position of the first element that does not
 // order before value, which is the length when every element does.
 template<class T>
-std::size_t lower_bound(const [T; dyn]^ s, const T^ value) safe {
+constexpr std::size_t lower_bound(const [T; dyn]^ s, const T^ value) safe {
   std::size_t lo = 0;
   std::size_t hi = (*s)~length;
   while (lo < hi) {
@@ -6472,7 +6519,7 @@ std::size_t lower_bound(const [T; dyn]^ s, const T^ value) safe {
 
 // In a slice sorted by `<`: whether an element is equivalent to value.
 template<class T>
-bool binary_search(const [T; dyn]^ s, const T^ value) safe {
+constexpr bool binary_search(const [T; dyn]^ s, const T^ value) safe {
   std::size_t i = lower_bound(s, value);
   return i < (*s)~length && !detail::less_than<T>(value, ^const s[i]);
 }
@@ -6480,7 +6527,7 @@ bool binary_search(const [T; dyn]^ s, const T^ value) safe {
 // In a slice sorted by `<`: the position of the first element that value
 // orders before, which is the length when there is none.
 template<class T>
-std::size_t upper_bound(const [T; dyn]^ s, const T^ value) safe {
+constexpr std::size_t upper_bound(const [T; dyn]^ s, const T^ value) safe {
   std::size_t lo = 0;
   std::size_t hi = (*s)~length;
   while (lo < hi) {
@@ -6497,13 +6544,13 @@ std::size_t upper_bound(const [T; dyn]^ s, const T^ value) safe {
 // value and of the first one after those, which are the same when there is
 // none.
 template<class T>
-pair<std::size_t, std::size_t> equal_range(const [T; dyn]^ s, const T^ value) safe {
+constexpr pair<std::size_t, std::size_t> equal_range(const [T; dyn]^ s, const T^ value) safe {
   return pair<std::size_t, std::size_t>(lower_bound(s, value), upper_bound(s, value));
 }
 
 // The same searches in a slice sorted by less.
 template<class T, class F>
-std::size_t lower_bound(const [T; dyn]^ s, const T^ value, F less) safe
+constexpr std::size_t lower_bound(const [T; dyn]^ s, const T^ value, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t lo = 0;
@@ -6519,7 +6566,7 @@ requires detail::safe_less<F, T>
 }
 
 template<class T, class F>
-std::size_t upper_bound(const [T; dyn]^ s, const T^ value, F less) safe
+constexpr std::size_t upper_bound(const [T; dyn]^ s, const T^ value, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t lo = 0;
@@ -6535,7 +6582,7 @@ requires detail::safe_less<F, T>
 }
 
 template<class T, class F>
-bool binary_search(const [T; dyn]^ s, const T^ value, F less) safe
+constexpr bool binary_search(const [T; dyn]^ s, const T^ value, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t lo = 0;
@@ -6553,7 +6600,7 @@ requires detail::safe_less<F, T>
 }
 
 template<class T, class F>
-pair<std::size_t, std::size_t> equal_range(const [T; dyn]^ s, const T^ value, F less) safe
+constexpr pair<std::size_t, std::size_t> equal_range(const [T; dyn]^ s, const T^ value, F less) safe
 requires detail::safe_less<F, T>
 {
   std::size_t n = (*s)~length;
@@ -6581,7 +6628,7 @@ requires detail::safe_less<F, T>
 // In a slice sorted by key(element): the position of the first element whose
 // key does not order before value, or that value orders before.
 template<class T, class V, class K>
-std::size_t lower_bound_by_key(const [T; dyn]^ s, const V^ value, K key) safe
+constexpr std::size_t lower_bound_by_key(const [T; dyn]^ s, const V^ value, K key) safe
 requires detail::safe_on_element<K, T>
 {
   std::size_t lo = 0;
@@ -6601,7 +6648,7 @@ requires detail::safe_on_element<K, T>
 }
 
 template<class T, class V, class K>
-std::size_t upper_bound_by_key(const [T; dyn]^ s, const V^ value, K key) safe
+constexpr std::size_t upper_bound_by_key(const [T; dyn]^ s, const V^ value, K key) safe
 requires detail::safe_on_element<K, T>
 {
   std::size_t lo = 0;
@@ -6623,7 +6670,7 @@ requires detail::safe_on_element<K, T>
 // The position of the first smallest element and of the first largest one,
 // by `<`; none for an empty slice.
 template<class T>
-optional<std::size_t> min_element(const [T; dyn]^ s) safe {
+constexpr optional<std::size_t> min_element(const [T; dyn]^ s) safe {
   std::size_t n = (*s)~length;
   if (n == 0) return .none;
   std::size_t best = 0;
@@ -6633,7 +6680,7 @@ optional<std::size_t> min_element(const [T; dyn]^ s) safe {
 }
 
 template<class T>
-optional<std::size_t> max_element(const [T; dyn]^ s) safe {
+constexpr optional<std::size_t> max_element(const [T; dyn]^ s) safe {
   std::size_t n = (*s)~length;
   if (n == 0) return .none;
   std::size_t best = 0;
@@ -6644,13 +6691,13 @@ optional<std::size_t> max_element(const [T; dyn]^ s) safe {
 
 template<class T>
 requires detail::mutable_element<T>
-void rotate([T; dyn]^ s, std::size_t mid) noexcept safe;
+constexpr void rotate([T; dyn]^ s, std::size_t mid) noexcept safe;
 
 // As rotate, but if mid is past the end the slice is left as it was and the
 // result is false.
 template<class T>
 requires detail::mutable_element<T>
-[[nodiscard]] bool try_rotate([T; dyn]^ s, std::size_t mid) noexcept safe {
+[[nodiscard]] constexpr bool try_rotate([T; dyn]^ s, std::size_t mid) noexcept safe {
   if (mid > (*s)~length) return false;
   rotate(s, mid);
   return true;
@@ -6660,7 +6707,7 @@ requires detail::mutable_element<T>
 // panics if mid is past the end.
 template<class T>
 requires detail::mutable_element<T>
-void rotate([T; dyn]^ s, std::size_t mid) noexcept safe {
+constexpr void rotate([T; dyn]^ s, std::size_t mid) noexcept safe {
   std::size_t n = (*s)~length;
   if (mid > n) panic_bounds("rotate position is out-of-bounds");
   // Three reversals: each part, then the whole.
@@ -6680,7 +6727,7 @@ void rotate([T; dyn]^ s, std::size_t mid) noexcept safe {
 // callable in a safe context with a shared borrow.
 template<class T, class F>
 requires detail::mutable_element<T>
-std::size_t partition([T; dyn]^ s, F pred) safe
+constexpr std::size_t partition([T; dyn]^ s, F pred) safe
 requires requires(F f, const T^ x) { requires safe(mut f(x)); }
 {
   std::size_t n = (*s)~length;
@@ -6742,7 +6789,7 @@ void stable_order(const T* p, vector<std::size_t>^ order, F^ less) {
 // was at order[i]. order is used up. Only whole elements are exchanged and
 // no code of T runs.
 template<class T>
-void apply_order(T* p, vector<std::size_t>^ order) {
+constexpr void apply_order(T* p, vector<std::size_t>^ order) {
   std::size_t n = order.size();
   for (std::size_t i = 0; i < n; ++i) {
     std::size_t cur = i;
@@ -6795,7 +6842,7 @@ requires detail::safe_less<F, T>
 // (Rust's sort_by_key).
 template<class T, class K>
 requires detail::mutable_element<T>
-void stable_sort_by_key([T; dyn]^ s, K key) safe
+constexpr void stable_sort_by_key([T; dyn]^ s, K key) safe
 requires detail::safe_on_element<K, T>
 {
   detail::less_by_key<T, K> less{rel key};
@@ -6826,13 +6873,13 @@ requires detail::safe_on_element<F, T>
 // The elements of two sorted slices copied into one sorted vector. Equal
 // elements stay in order, those of a before those of b.
 template<class T>
-vector<T> merge(const [T; dyn]^ a, const [T; dyn]^ b) safe requires(is_clone_v<T>) {
+constexpr vector<T> merge(const [T; dyn]^ a, const [T; dyn]^ b) safe requires(is_clone_v<T>) {
   auto less = [](const T^ x, const T^ y) safe { return detail::less_than<T>(x, y); };
   return merge(a, b, less);
 }
 
 template<class T, class F>
-vector<T> merge(const [T; dyn]^ a, const [T; dyn]^ b, F less) safe
+constexpr vector<T> merge(const [T; dyn]^ a, const [T; dyn]^ b, F less) safe
 requires(is_clone_v<T> && detail::safe_less<F, T>)
 {
   std::size_t n = (*a)~length;
@@ -6857,7 +6904,7 @@ requires(is_clone_v<T> && detail::safe_less<F, T>)
 
 // value, or the bound it lies beyond. Panics if high orders before low.
 template<class T>
-T clamp(T value, T low, T high) safe {
+constexpr T clamp(T value, T low, T high) safe {
   if (high < low) panic("clamp with bounds in the wrong order");
   if (value < low) return rel low;
   if (high < value) return rel high;
@@ -6866,7 +6913,7 @@ T clamp(T value, T low, T high) safe {
 
 // Puts value in place of *object and returns what was there.
 template<class T+>
-T exchange(T^ object, T value) safe(!T~is_polymorphic || T~is_final) {
+constexpr T exchange(T^ object, T value) safe(!T~is_polymorphic || T~is_final) {
   return replace<T>(object, rel value);
 }
 
@@ -6875,7 +6922,7 @@ T exchange(T^ object, T value) safe(!T~is_polymorphic || T~is_final) {
 template<class T>
 struct less
 {
-  bool operator()(self const^, const T^ a, const T^ b) safe {
+  constexpr bool operator()(self const^, const T^ a, const T^ b) safe {
     return detail::less_than<T>(a, b);
   }
 };
@@ -6887,56 +6934,56 @@ struct less
 // ASCII (Rust's char::is_ascii_digit and so on). Unlike the functions of
 // <cctype> they don't depend on the locale and take any value.
 template<detail::character_type C>
-bool is_ascii_digit(C c) noexcept safe { return c >= C('0') && c <= C('9'); }
+constexpr bool is_ascii_digit(C c) noexcept safe { return c >= C('0') && c <= C('9'); }
 
 template<detail::character_type C>
-bool is_ascii_uppercase(C c) noexcept safe { return c >= C('A') && c <= C('Z'); }
+constexpr bool is_ascii_uppercase(C c) noexcept safe { return c >= C('A') && c <= C('Z'); }
 
 template<detail::character_type C>
-bool is_ascii_lowercase(C c) noexcept safe { return c >= C('a') && c <= C('z'); }
+constexpr bool is_ascii_lowercase(C c) noexcept safe { return c >= C('a') && c <= C('z'); }
 
 template<detail::character_type C>
-bool is_ascii_alphabetic(C c) noexcept safe {
+constexpr bool is_ascii_alphabetic(C c) noexcept safe {
   return is_ascii_uppercase(c) || is_ascii_lowercase(c);
 }
 
 template<detail::character_type C>
-bool is_ascii_alphanumeric(C c) noexcept safe {
+constexpr bool is_ascii_alphanumeric(C c) noexcept safe {
   return is_ascii_alphabetic(c) || is_ascii_digit(c);
 }
 
 template<detail::character_type C>
-bool is_ascii_hexdigit(C c) noexcept safe {
+constexpr bool is_ascii_hexdigit(C c) noexcept safe {
   return is_ascii_digit(c) || (c >= C('a') && c <= C('f')) || (c >= C('A') && c <= C('F'));
 }
 
 // The white space that trim removes. Unlike Rust's test it includes the
 // vertical tab, as std::isspace does.
 template<detail::character_type C>
-bool is_ascii_whitespace(C c) noexcept safe {
+constexpr bool is_ascii_whitespace(C c) noexcept safe {
   return c == C(' ') || (c >= C('\t') && c <= C('\r'));
 }
 
 template<detail::character_type C>
-bool is_ascii_punctuation(C c) noexcept safe {
+constexpr bool is_ascii_punctuation(C c) noexcept safe {
   return c > C(' ') && c < C(0x7f) && !is_ascii_alphanumeric(c);
 }
 
 // The letter in the other case; every other character is unchanged.
 template<detail::character_type C>
-C to_ascii_uppercase(C c) noexcept safe {
+constexpr C to_ascii_uppercase(C c) noexcept safe {
   return is_ascii_lowercase(c) ? static_cast<C>(c - C('a') + C('A')) : c;
 }
 
 template<detail::character_type C>
-C to_ascii_lowercase(C c) noexcept safe {
+constexpr C to_ascii_lowercase(C c) noexcept safe {
   return is_ascii_uppercase(c) ? static_cast<C>(c - C('A') + C('a')) : c;
 }
 
 // The value of a digit in a base from 2 to 36, or none if c isn't one. Another
 // base panics.
 template<detail::character_type C>
-optional<unsigned> to_digit(C c, unsigned base = 10) safe {
+constexpr optional<unsigned> to_digit(C c, unsigned base = 10) safe {
   if (base < 2 || base > 36) panic("to_digit in a base that is not from 2 to 36");
   C lower = to_ascii_lowercase(c);
   unsigned value = 36;
@@ -6954,21 +7001,21 @@ concept unsigned_integer = integer<T> && std::is_unsigned_v<T>;
 
 // The largest and smallest values of an integer type.
 template<integer T>
-T integer_max() noexcept safe {
+constexpr T integer_max() noexcept safe {
   using U = std::make_unsigned_t<T>;
   U all = static_cast<U>(~U(0));
   return std::is_signed_v<T> ? static_cast<T>(all >> 1) : static_cast<T>(all);
 }
 
 template<integer T>
-T integer_min() noexcept safe {
+constexpr T integer_min() noexcept safe {
   return std::is_signed_v<T> ? static_cast<T>(-integer_max<T>() - 1) : T(0);
 }
 } // namespace detail
 
 // The sum, difference or product, or none when it doesn't fit in T.
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_add(T a, T b) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_add(T a, T b) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_add_overflow(a, b, &r); }
   if (overflow) return .none;
@@ -6976,7 +7023,7 @@ template<detail::integer T>
 }
 
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_sub(T a, T b) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_sub(T a, T b) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_sub_overflow(a, b, &r); }
   if (overflow) return .none;
@@ -6984,7 +7031,7 @@ template<detail::integer T>
 }
 
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_mul(T a, T b) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_mul(T a, T b) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_mul_overflow(a, b, &r); }
   if (overflow) return .none;
@@ -6994,7 +7041,7 @@ template<detail::integer T>
 // The quotient, or none when b is zero or the quotient does not fit (the
 // most negative value divided by -1).
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_div(T a, T b) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_div(T a, T b) noexcept safe {
   if (b == 0) return .none;
   if (std::is_signed_v<T> && a == detail::integer_min<T>() &&
       b == static_cast<T>(-1))
@@ -7004,7 +7051,7 @@ template<detail::integer T>
 
 // The remainder, or none in the cases where checked_div gives none.
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_rem(T a, T b) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_rem(T a, T b) noexcept safe {
   if (b == 0) return .none;
   if (std::is_signed_v<T> && a == detail::integer_min<T>() &&
       b == static_cast<T>(-1))
@@ -7015,7 +7062,7 @@ template<detail::integer T>
 // -a, or none when T can't hold it: the most negative value of a signed
 // type, and every unsigned value but zero.
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_neg(T a) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_neg(T a) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_sub_overflow(static_cast<T>(0), a, &r); }
   if (overflow) return .none;
@@ -7026,20 +7073,20 @@ template<detail::integer T>
 // that type: abs panics, checked_abs gives none, and unsigned_abs gives it in
 // the unsigned type.
 template<detail::integer T>
-std::make_unsigned_t<T> unsigned_abs(T a) noexcept safe {
+constexpr std::make_unsigned_t<T> unsigned_abs(T a) noexcept safe {
   using U = std::make_unsigned_t<T>;
   U u = static_cast<U>(a);
   return a < 0 ? static_cast<U>(U(0) - u) : u;
 }
 
 template<detail::integer T>
-[[nodiscard]] optional<T> checked_abs(T a) noexcept safe {
+[[nodiscard]] constexpr optional<T> checked_abs(T a) noexcept safe {
   if (std::is_signed_v<T> && a == detail::integer_min<T>()) return .none;
   return .some(static_cast<T>(unsigned_abs(a)));
 }
 
 template<detail::integer T>
-T abs(T a) safe {
+constexpr T abs(T a) safe {
   if (std::is_signed_v<T> && a == detail::integer_min<T>())
     panic("abs of the lowest value of a signed type");
   return static_cast<T>(unsigned_abs(a));
@@ -7047,34 +7094,34 @@ T abs(T a) safe {
 
 template<class T>
 requires(std::is_floating_point_v<T>)
-T abs(T a) noexcept safe {
+constexpr T abs(T a) noexcept safe {
   return std::fabs(a);
 }
 
 // The result reduced modulo 2^N, N the width of T (two's complement).
 template<detail::integer T>
-T wrapping_add(T a, T b) noexcept safe {
+constexpr T wrapping_add(T a, T b) noexcept safe {
   T r = 0;
   unsafe { __builtin_add_overflow(a, b, &r); }
   return r;
 }
 
 template<detail::integer T>
-T wrapping_sub(T a, T b) noexcept safe {
+constexpr T wrapping_sub(T a, T b) noexcept safe {
   T r = 0;
   unsafe { __builtin_sub_overflow(a, b, &r); }
   return r;
 }
 
 template<detail::integer T>
-T wrapping_mul(T a, T b) noexcept safe {
+constexpr T wrapping_mul(T a, T b) noexcept safe {
   T r = 0;
   unsafe { __builtin_mul_overflow(a, b, &r); }
   return r;
 }
 
 template<detail::integer T>
-T wrapping_neg(T a) noexcept safe {
+constexpr T wrapping_neg(T a) noexcept safe {
   T r = 0;
   unsafe { __builtin_sub_overflow(static_cast<T>(0), a, &r); }
   return r;
@@ -7082,7 +7129,7 @@ T wrapping_neg(T a) noexcept safe {
 
 // The result, or the nearest value of T when it doesn't fit.
 template<detail::integer T>
-T saturating_add(T a, T b) noexcept safe {
+constexpr T saturating_add(T a, T b) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_add_overflow(a, b, &r); }
   if (!overflow) return r;
@@ -7090,7 +7137,7 @@ T saturating_add(T a, T b) noexcept safe {
 }
 
 template<detail::integer T>
-T saturating_sub(T a, T b) noexcept safe {
+constexpr T saturating_sub(T a, T b) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_sub_overflow(a, b, &r); }
   if (!overflow) return r;
@@ -7098,7 +7145,7 @@ T saturating_sub(T a, T b) noexcept safe {
 }
 
 template<detail::integer T>
-T saturating_mul(T a, T b) noexcept safe {
+constexpr T saturating_mul(T a, T b) noexcept safe {
   T r = 0;
   unsafe { bool overflow = __builtin_mul_overflow(a, b, &r); }
   if (!overflow) return r;
@@ -7109,7 +7156,7 @@ T saturating_mul(T a, T b) noexcept safe {
 // operators convert a negative number to a large unsigned one first, so that
 // -1 < 1u is false (std::cmp_less and the others).
 template<detail::integer T, detail::integer U>
-bool cmp_equal(T a, U b) noexcept safe {
+constexpr bool cmp_equal(T a, U b) noexcept safe {
   if constexpr (std::is_signed_v<T> == std::is_signed_v<U>)
     return a == b;
   else if constexpr (std::is_signed_v<T>)
@@ -7119,10 +7166,10 @@ bool cmp_equal(T a, U b) noexcept safe {
 }
 
 template<detail::integer T, detail::integer U>
-bool cmp_not_equal(T a, U b) noexcept safe { return !cmp_equal(a, b); }
+constexpr bool cmp_not_equal(T a, U b) noexcept safe { return !cmp_equal(a, b); }
 
 template<detail::integer T, detail::integer U>
-bool cmp_less(T a, U b) noexcept safe {
+constexpr bool cmp_less(T a, U b) noexcept safe {
   if constexpr (std::is_signed_v<T> == std::is_signed_v<U>)
     return a < b;
   else if constexpr (std::is_signed_v<T>)
@@ -7132,24 +7179,24 @@ bool cmp_less(T a, U b) noexcept safe {
 }
 
 template<detail::integer T, detail::integer U>
-bool cmp_greater(T a, U b) noexcept safe { return cmp_less(b, a); }
+constexpr bool cmp_greater(T a, U b) noexcept safe { return cmp_less(b, a); }
 
 template<detail::integer T, detail::integer U>
-bool cmp_less_equal(T a, U b) noexcept safe { return !cmp_less(b, a); }
+constexpr bool cmp_less_equal(T a, U b) noexcept safe { return !cmp_less(b, a); }
 
 template<detail::integer T, detail::integer U>
-bool cmp_greater_equal(T a, U b) noexcept safe { return !cmp_less(a, b); }
+constexpr bool cmp_greater_equal(T a, U b) noexcept safe { return !cmp_less(a, b); }
 
 // Whether To can hold the value of x (std::in_range).
 template<detail::integer To, detail::integer From>
-bool in_range(From x) noexcept safe {
+constexpr bool in_range(From x) noexcept safe {
   return !cmp_less(x, detail::integer_min<To>()) &&
          !cmp_less(detail::integer_max<To>(), x);
 }
 
 // x as a To, or none when To can't hold its value (Rust's To::try_from).
 template<detail::integer To, detail::integer From>
-[[nodiscard]] optional<To> checked_cast(From x) noexcept safe {
+[[nodiscard]] constexpr optional<To> checked_cast(From x) noexcept safe {
   if (!in_range<To>(x)) return .none;
   return .some(static_cast<To>(x));
 }
@@ -7157,7 +7204,7 @@ template<detail::integer To, detail::integer From>
 // x as a To, or the nearest value of To when it can't hold it
 // (std::saturating_cast).
 template<detail::integer To, detail::integer From>
-To saturating_cast(From x) noexcept safe {
+constexpr To saturating_cast(From x) noexcept safe {
   if (cmp_less(x, detail::integer_min<To>())) return detail::integer_min<To>();
   if (cmp_less(detail::integer_max<To>(), x)) return detail::integer_max<To>();
   return static_cast<To>(x);
@@ -7167,23 +7214,23 @@ To saturating_cast(From x) noexcept safe {
 // the given bits: from_bits<float>(u) and from_bits<double>(u). Every bit
 // pattern is a number, an infinity or a NaN (Rust's f32::to_bits and
 // f32::from_bits).
-inline std::uint32_t to_bits(float x) noexcept safe {
+constexpr inline std::uint32_t to_bits(float x) noexcept safe {
   unsafe { return __builtin_bit_cast(std::uint32_t, x); }
 }
 
-inline std::uint64_t to_bits(double x) noexcept safe {
+constexpr inline std::uint64_t to_bits(double x) noexcept safe {
   unsafe { return __builtin_bit_cast(std::uint64_t, x); }
 }
 
 template<class T>
   requires(std::is_same_v<T, float>)
-T from_bits(std::uint32_t bits) noexcept safe {
+constexpr T from_bits(std::uint32_t bits) noexcept safe {
   unsafe { return __builtin_bit_cast(float, bits); }
 }
 
 template<class T>
   requires(std::is_same_v<T, double>)
-T from_bits(std::uint64_t bits) noexcept safe {
+constexpr T from_bits(std::uint64_t bits) noexcept safe {
   unsafe { return __builtin_bit_cast(double, bits); }
 }
 
@@ -7192,7 +7239,7 @@ T from_bits(std::uint64_t bits) noexcept safe {
 // (ne), and the integer such bytes make. A floating-point number goes through
 // to_bits and from_bits (Rust's to_le_bytes, from_le_bytes and the others).
 template<detail::integer T>
-[unsigned char; sizeof(T)] to_le_bytes(T x) noexcept safe {
+constexpr [unsigned char; sizeof(T)] to_le_bytes(T x) noexcept safe {
   std::make_unsigned_t<T> u = static_cast<std::make_unsigned_t<T>>(x);
   [unsigned char; sizeof(T)] bytes { };
   for (std::size_t i = 0; i < sizeof(T); ++i)
@@ -7201,7 +7248,7 @@ template<detail::integer T>
 }
 
 template<detail::integer T>
-[unsigned char; sizeof(T)] to_be_bytes(T x) noexcept safe {
+constexpr [unsigned char; sizeof(T)] to_be_bytes(T x) noexcept safe {
   std::make_unsigned_t<T> u = static_cast<std::make_unsigned_t<T>>(x);
   [unsigned char; sizeof(T)] bytes { };
   for (std::size_t i = 0; i < sizeof(T); ++i)
@@ -7210,7 +7257,7 @@ template<detail::integer T>
 }
 
 template<detail::integer T>
-[unsigned char; sizeof(T)] to_ne_bytes(T x) noexcept safe {
+constexpr [unsigned char; sizeof(T)] to_ne_bytes(T x) noexcept safe {
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
   return to_be_bytes(x);
 #else
@@ -7219,7 +7266,7 @@ template<detail::integer T>
 }
 
 template<detail::integer T>
-T from_le_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
+constexpr T from_le_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
   using U = std::make_unsigned_t<T>;
   U u = 0;
   for (std::size_t i = 0; i < sizeof(T); ++i)
@@ -7228,7 +7275,7 @@ T from_le_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
 }
 
 template<detail::integer T>
-T from_be_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
+constexpr T from_be_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
   using U = std::make_unsigned_t<T>;
   U u = 0;
   for (std::size_t i = 0; i < sizeof(T); ++i)
@@ -7237,7 +7284,7 @@ T from_be_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
 }
 
 template<detail::integer T>
-T from_ne_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
+constexpr T from_ne_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
   return from_be_bytes<T>(bytes);
 #else
@@ -7249,7 +7296,7 @@ T from_ne_bytes([unsigned char; sizeof(T)] bytes) noexcept safe {
 // are 0. The result is unsigned, so the gcd of the most negative value with
 // itself is representable (std::gcd is undefined there).
 template<detail::integer T>
-std::make_unsigned_t<T> gcd(T a, T b) noexcept safe {
+constexpr std::make_unsigned_t<T> gcd(T a, T b) noexcept safe {
   using U = std::make_unsigned_t<T>;
   U x = static_cast<U>(a);
   U y = static_cast<U>(b);
@@ -7266,7 +7313,7 @@ std::make_unsigned_t<T> gcd(T a, T b) noexcept safe {
 // The least common multiple, or none if T can't hold it; 0 if either is 0
 // (std::lcm leaves the overflow undefined).
 template<detail::unsigned_integer T>
-optional<T> lcm(T a, T b) noexcept safe {
+constexpr optional<T> lcm(T a, T b) noexcept safe {
   if (a == 0 || b == 0) return .some(static_cast<T>(0));
   return checked_mul<T>(static_cast<T>(a / gcd(a, b)), b);
 }
@@ -7274,7 +7321,7 @@ optional<T> lcm(T a, T b) noexcept safe {
 // Half-way between a and b, rounded toward a, computed without overflow
 // (std::midpoint for integers).
 template<detail::integer T>
-T midpoint(T a, T b) noexcept safe {
+constexpr T midpoint(T a, T b) noexcept safe {
   using U = std::make_unsigned_t<T>;
   U ua = static_cast<U>(a);
   U ub = static_cast<U>(b);
@@ -7286,7 +7333,7 @@ T midpoint(T a, T b) noexcept safe {
 // (std::midpoint for floating point).
 template<class T>
 requires std::is_floating_point_v<T>
-T midpoint(T a, T b) noexcept safe {
+constexpr T midpoint(T a, T b) noexcept safe {
   constexpr T low = std::numeric_limits<T>::min() * 2;
   constexpr T high = std::numeric_limits<T>::max() / 2;
   T size_a = a < 0 ? -a : a;
@@ -7300,7 +7347,7 @@ T midpoint(T a, T b) noexcept safe {
 
 // Bit operations on unsigned integers, as <bit>.
 template<detail::unsigned_integer T>
-int popcount(T x) noexcept safe {
+constexpr int popcount(T x) noexcept safe {
   int n = 0;
   while (x != 0) {
     x = static_cast<T>(x & static_cast<T>(x - 1));
@@ -7312,7 +7359,7 @@ int popcount(T x) noexcept safe {
 // The number of 0 bits above the highest 1 bit, and below the lowest one;
 // the width of T when x is 0.
 template<detail::unsigned_integer T>
-int countl_zero(T x) noexcept safe {
+constexpr int countl_zero(T x) noexcept safe {
   int width = static_cast<int>(sizeof(T) * 8);
   int n = 0;
   while (n < width && ((x >> (width - 1 - n)) & 1) == 0) ++n;
@@ -7320,7 +7367,7 @@ int countl_zero(T x) noexcept safe {
 }
 
 template<detail::unsigned_integer T>
-int countr_zero(T x) noexcept safe {
+constexpr int countr_zero(T x) noexcept safe {
   int width = static_cast<int>(sizeof(T) * 8);
   int n = 0;
   while (n < width && ((x >> n) & 1) == 0) ++n;
@@ -7330,7 +7377,7 @@ int countr_zero(T x) noexcept safe {
 // x rotated left or right by count bits; a negative count rotates the
 // other way, and any count is reduced modulo the width.
 template<detail::unsigned_integer T>
-T rotl(T x, int count) noexcept safe {
+constexpr T rotl(T x, int count) noexcept safe {
   int width = static_cast<int>(sizeof(T) * 8);
   int r = count % width;
   if (r < 0) r += width;
@@ -7339,7 +7386,7 @@ T rotl(T x, int count) noexcept safe {
 }
 
 template<detail::unsigned_integer T>
-T rotr(T x, int count) noexcept safe {
+constexpr T rotr(T x, int count) noexcept safe {
   int width = static_cast<int>(sizeof(T) * 8);
   int r = count % width;
   if (r < 0) r += width;
@@ -7349,14 +7396,14 @@ T rotr(T x, int count) noexcept safe {
 
 // Whether x is a power of two (std::has_single_bit).
 template<detail::unsigned_integer T>
-bool has_single_bit(T x) noexcept safe {
+constexpr bool has_single_bit(T x) noexcept safe {
   return x != 0 && (x & static_cast<T>(x - 1)) == 0;
 }
 
 // The largest power of two that is not above x, and 0 for 0
 // (std::bit_floor).
 template<detail::unsigned_integer T>
-T bit_floor(T x) noexcept safe {
+constexpr T bit_floor(T x) noexcept safe {
   if (x == 0) return 0;
   T r = 1;
   while (static_cast<T>(x >> 1) != 0) {
@@ -7370,7 +7417,7 @@ T bit_floor(T x) noexcept safe {
 // it (Rust's checked_next_power_of_two; std::bit_ceil leaves that case
 // undefined).
 template<detail::unsigned_integer T>
-optional<T> bit_ceil(T x) noexcept safe {
+constexpr optional<T> bit_ceil(T x) noexcept safe {
   if (x <= 1) return .some(static_cast<T>(1));
   T floor = bit_floor(x);
   if (floor == x) return .some(x);
@@ -7381,7 +7428,7 @@ optional<T> bit_ceil(T x) noexcept safe {
 
 // x with its bytes in the opposite order.
 template<detail::unsigned_integer T>
-T byteswap(T x) noexcept safe {
+constexpr T byteswap(T x) noexcept safe {
   T r = 0;
   for (std::size_t i = 0; i < sizeof(T); ++i) {
     r = static_cast<T>(static_cast<T>(r << 8) | static_cast<T>(x & 0xff));
@@ -11281,7 +11328,7 @@ struct is_clone<flat_map<K, V, Less>> {
 namespace detail {
 
 // Folds the hash of one more part into a running hash.
-inline std::size_t hash_combine(std::size_t seed, std::size_t part) noexcept safe {
+constexpr inline std::size_t hash_combine(std::size_t seed, std::size_t part) noexcept safe {
   return hash_mix(static_cast<std::uint64_t>(seed) * 0x9e3779b97f4a7c15ull +
                   static_cast<std::uint64_t>(part));
 }
@@ -11304,7 +11351,7 @@ template<class T>
 using shared_borrow = const T^;
 
 template<ordered T>
-ordering cmp_slices(const [T; dyn]^ a, const [T; dyn]^ b) safe {
+constexpr ordering cmp_slices(const [T; dyn]^ a, const [T; dyn]^ b) safe {
   std::size_t na = (*a)~length;
   std::size_t nb = (*b)~length;
   std::size_t n = na < nb ? na : nb;
@@ -11317,7 +11364,7 @@ ordering cmp_slices(const [T; dyn]^ a, const [T; dyn]^ b) safe {
 }
 
 template<equal T>
-bool eq_slices(const [T; dyn]^ a, const [T; dyn]^ b) safe {
+constexpr bool eq_slices(const [T; dyn]^ a, const [T; dyn]^ b) safe {
   std::size_t n = (*a)~length;
   if (n != (*b)~length) return false;
   for (std::size_t i = 0; i < n; ++i)
@@ -11327,7 +11374,7 @@ bool eq_slices(const [T; dyn]^ a, const [T; dyn]^ b) safe {
 
 // The length is hashed first, so that a sequence and a prefix of it differ.
 template<hashable T>
-std::size_t hash_slice(const [T; dyn]^ s) safe {
+constexpr std::size_t hash_slice(const [T; dyn]^ s) safe {
   std::size_t n = (*s)~length;
   std::size_t h = hash_mix(static_cast<std::uint64_t>(n));
   for (std::size_t i = 0; i < n; ++i)
@@ -11341,20 +11388,20 @@ std::size_t hash_slice(const [T; dyn]^ s) safe {
 template<class K>
 struct hash
 {
-  std::size_t operator()(self, const K^ key) safe requires(impl<K, hashable>) {
+  constexpr std::size_t operator()(self, const K^ key) safe requires(impl<K, hashable>) {
     return impl<K, hashable>::hash(key);
   }
 };
 
 // A deep copy of x.
 template<cloneable T>
-T clone(const T^ x) safe {
+constexpr T clone(const T^ x) safe {
   return impl<T, cloneable>::clone(x);
 }
 
 // How a orders against b.
 template<ordered T>
-ordering compare(const T^ a, const T^ b) safe {
+constexpr ordering compare(const T^ a, const T^ b) safe {
   return impl<T, ordered>::cmp(a, b);
 }
 
@@ -11378,7 +11425,7 @@ namespace detail {
 
 // The fmt of a type that writes its text in try_fmt.
 template<class T>
-void fmt_or_panic(const T^ x, string^ out) safe {
+constexpr void fmt_or_panic(const T^ x, string^ out) safe {
   if (!impl<T, display>::try_fmt(x, out)) panic("memory allocation failed");
 }
 
@@ -11398,56 +11445,56 @@ template<class T>
 
 template<detail::plain_value T>
 impl T : cloneable {
-  T clone(const self^) safe override { return *self; }
+  constexpr T clone(const self^) safe override { return *self; }
 };
 
 template<class T>
 impl T* : cloneable {
-  T* clone(const self^) safe override { return *self; }
+  constexpr T* clone(const self^) safe override { return *self; }
 };
 
 // A shared borrow is copied; a mutable one is unique and can't be.
 template<class T>
 impl const T^ : cloneable {
-  const T^ clone(const self^) safe override { return *self; }
+  constexpr const T^ clone(const self^) safe override { return *self; }
 };
 
 // A shared borrow compares, orders, hashes and displays as the value it
 // borrows (Rust's impls for &T), so a vector<const T^> compares its values.
 template<equal T>
 impl const T^ : equal {
-  bool eq(const self^, const detail::shared_borrow<T>^ rhs) safe override {
+  constexpr bool eq(const self^, const detail::shared_borrow<T>^ rhs) safe override {
     return impl<T, equal>::eq(*self, *rhs);
   }
 };
 
 template<ordered T>
 impl const T^ : ordered {
-  ordering cmp(const self^, const detail::shared_borrow<T>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const detail::shared_borrow<T>^ rhs) safe override {
     return impl<T, ordered>::cmp(*self, *rhs);
   }
 };
 
 template<hashable T>
 impl const T^ : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return impl<T, hashable>::hash(*self);
   }
 };
 
 template<display T>
 impl const T^ : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     impl<T, display>::fmt(*self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return impl<T, display>::try_fmt(*self, out);
   }
 };
 
 namespace detail {
 template<class T, std::size_t N, std::size_t... I>
-[T; N] clone_array(const [T; N]^ a, std::index_sequence<I...>) safe {
+constexpr [T; N] clone_array(const [T; N]^ a, std::index_sequence<I...>) safe {
   [T; N] out { impl<T, cloneable>::clone(^const a[I])... };
   return rel out;
 }
@@ -11456,7 +11503,7 @@ template<class T, std::size_t N, std::size_t... I>
 // An array clones each element in turn.
 template<cloneable T, std::size_t N>
 impl [T; N] : cloneable {
-  [T; N] clone(const self^) safe override {
+  constexpr [T; N] clone(const self^) safe override {
     return detail::clone_array<T, N>(self, std::make_index_sequence<N>{});
   }
 };
@@ -11464,17 +11511,17 @@ impl [T; N] : cloneable {
 // A cell's value is copied in and out whole (Rust's Clone for Cell<T: Copy>).
 template<class T>
 impl cell<T> : cloneable {
-  cell<T> clone(const self^) safe override { return cell<T>(self->get()); }
+  constexpr cell<T> clone(const self^) safe override { return cell<T>(self->get()); }
 };
 
 template<detail::plain_value T>
 impl T : equal {
-  bool eq(const self^, const T^ rhs) safe override { return *self == *rhs; }
+  constexpr bool eq(const self^, const T^ rhs) safe override { return *self == *rhs; }
 };
 
 template<detail::plain_ordered T>
 impl T : ordered {
-  ordering cmp(const self^, const T^ rhs) safe override {
+  constexpr ordering cmp(const self^, const T^ rhs) safe override {
     if (*self < *rhs) return ordering::less;
     return *self == *rhs ? ordering::equal : ordering::greater;
   }
@@ -11482,37 +11529,37 @@ impl T : ordered {
 
 template<detail::plain_ordered T>
 impl T : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_mix(static_cast<std::uint64_t>(*self));
   }
 };
 
 template<detail::plain_value T>
 impl T : default_value {
-  static T make() safe override { return T(); }
+  constexpr static T make() safe override { return T(); }
 };
 
 // Each std2 type writes its text in try_fmt, and its fmt panics if that
 // reports that memory ran out.
 template<detail::plain_integer T>
 impl T : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<T>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<T>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::try_append_number(out, *self);
   }
 };
 
 template<std::floating_point T>
 impl T : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<T>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<T>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::try_append_number(out, *self);
   }
 };
 
 impl bool : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<bool>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<bool>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return out.try_append(*self ? string_view("true") : string_view("false"));
   }
 };
@@ -11520,8 +11567,8 @@ impl bool : display {
 // A code point is written as the character; a value that isn't a Unicode
 // scalar value, as U+FFFD.
 impl char32_t : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<char32_t>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<char32_t>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     char32_t c = *self;
     if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
     return out.try_push(c);
@@ -11529,8 +11576,8 @@ impl char32_t : display {
 };
 
 impl char : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<char>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<char>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return out.try_push(static_cast<char32_t>(static_cast<unsigned char>(*self)));
   }
 };
@@ -11538,7 +11585,7 @@ impl char : display {
 // Arrays compare, order and hash by their elements in turn.
 template<equal T, std::size_t N>
 impl [T; N] : equal {
-  bool eq(const self^, const [T; N]^ rhs) safe override {
+  constexpr bool eq(const self^, const [T; N]^ rhs) safe override {
     for (std::size_t i = 0; i < N; ++i)
       if (!impl<T, equal>::eq(^const self[i], ^const rhs[i])) return false;
     return true;
@@ -11547,7 +11594,7 @@ impl [T; N] : equal {
 
 template<ordered T, std::size_t N>
 impl [T; N] : ordered {
-  ordering cmp(const self^, const [T; N]^ rhs) safe override {
+  constexpr ordering cmp(const self^, const [T; N]^ rhs) safe override {
     for (std::size_t i = 0; i < N; ++i) {
       ordering o = impl<T, ordered>::cmp(^const self[i], ^const rhs[i]);
       if (o != ordering::equal) return o;
@@ -11558,7 +11605,7 @@ impl [T; N] : ordered {
 
 template<hashable T, std::size_t N>
 impl [T; N] : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     std::size_t h = detail::hash_mix(N);
     for (std::size_t i = 0; i < N; ++i)
       h = detail::hash_combine(h, impl<T, hashable>::hash(^const self[i]));
@@ -11570,21 +11617,21 @@ impl [T; N] : hashable {
 // containers that hold them do.
 template<equal T>
 impl [T; dyn] : equal {
-  bool eq(const self^, const [T; dyn]^ rhs) safe override {
+  constexpr bool eq(const self^, const [T; dyn]^ rhs) safe override {
     return detail::eq_slices<T>(self, rhs);
   }
 };
 
 template<ordered T>
 impl [T; dyn] : ordered {
-  ordering cmp(const self^, const [T; dyn]^ rhs) safe override {
+  constexpr ordering cmp(const self^, const [T; dyn]^ rhs) safe override {
     return detail::cmp_slices<T>(self, rhs);
   }
 };
 
 template<hashable T>
 impl [T; dyn] : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_slice<T>(self);
   }
 };
@@ -11594,19 +11641,19 @@ impl [T; dyn] : hashable {
 
 template<class CharT>
 impl basic_string_view<CharT> : cloneable {
-  basic_string_view<CharT> clone(const self^) safe override { return *self; }
+  constexpr basic_string_view<CharT> clone(const self^) safe override { return *self; }
 };
 
 template<class CharT>
 impl basic_string_view<CharT> : equal {
-  bool eq(const self^, const basic_string_view<CharT>^ rhs) safe override {
+  constexpr bool eq(const self^, const basic_string_view<CharT>^ rhs) safe override {
     return *self == *rhs;
   }
 };
 
 template<class CharT>
 impl basic_string_view<CharT> : ordered {
-  ordering cmp(const self^, const basic_string_view<CharT>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const basic_string_view<CharT>^ rhs) safe override {
     if (*self < *rhs) return ordering::less;
     return *self == *rhs ? ordering::equal : ordering::greater;
   }
@@ -11614,35 +11661,35 @@ impl basic_string_view<CharT> : ordered {
 
 template<class CharT>
 impl basic_string_view<CharT> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_units(self.slice());
   }
 };
 
 impl basic_string_view<char> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<basic_string_view<char>>(self, out);
   }
-  bool try_fmt(const self^, string^ out) safe override { return out.try_append(*self); }
+  constexpr bool try_fmt(const self^, string^ out) safe override { return out.try_append(*self); }
 };
 
 template<class CharT>
 impl basic_string<CharT> : cloneable {
-  basic_string<CharT> clone(const self^) safe override {
+  constexpr basic_string<CharT> clone(const self^) safe override {
     return basic_string<CharT>(self.str());
   }
 };
 
 template<class CharT>
 impl basic_string<CharT> : equal {
-  bool eq(const self^, const basic_string<CharT>^ rhs) safe override {
+  constexpr bool eq(const self^, const basic_string<CharT>^ rhs) safe override {
     return self.str() == rhs.str();
   }
 };
 
 template<class CharT>
 impl basic_string<CharT> : ordered {
-  ordering cmp(const self^, const basic_string<CharT>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const basic_string<CharT>^ rhs) safe override {
     if (self.str() < rhs.str()) return ordering::less;
     return self.str() == rhs.str() ? ordering::equal : ordering::greater;
   }
@@ -11651,21 +11698,21 @@ impl basic_string<CharT> : ordered {
 // A string hashes as its view does, so either can look the other up.
 template<class CharT>
 impl basic_string<CharT> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_units(self.slice());
   }
 };
 
 impl basic_string<char> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<basic_string<char>>(self, out);
   }
-  bool try_fmt(const self^, string^ out) safe override { return out.try_append(self.str()); }
+  constexpr bool try_fmt(const self^, string^ out) safe override { return out.try_append(self.str()); }
 };
 
 template<class CharT>
 impl basic_string<CharT> : default_value {
-  static basic_string<CharT> make() safe override { return basic_string<CharT>(); }
+  constexpr static basic_string<CharT> make() safe override { return basic_string<CharT>(); }
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -11673,7 +11720,7 @@ impl basic_string<CharT> : default_value {
 
 template<cloneable T>
 impl box<T> : cloneable {
-  box<T> clone(const self^) safe override {
+  constexpr box<T> clone(const self^) safe override {
     static_assert(!detail::may_be_base<T>,
                   "a box of a base class can't be cloned: the object may be of "
                   "a derived class");
@@ -11683,38 +11730,38 @@ impl box<T> : cloneable {
 
 template<equal T>
 impl box<T> : equal {
-  bool eq(const self^, const box<T>^ rhs) safe override {
+  constexpr bool eq(const self^, const box<T>^ rhs) safe override {
     return impl<T, equal>::eq(^const **self, ^const **rhs);
   }
 };
 
 template<ordered T>
 impl box<T> : ordered {
-  ordering cmp(const self^, const box<T>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const box<T>^ rhs) safe override {
     return impl<T, ordered>::cmp(^const **self, ^const **rhs);
   }
 };
 
 template<hashable T>
 impl box<T> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return impl<T, hashable>::hash(^const **self);
   }
 };
 
 template<display T>
 impl box<T> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     impl<T, display>::fmt(^const **self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return impl<T, display>::try_fmt(^const **self, out);
   }
 };
 
 template<default_value T>
 impl box<T> : default_value {
-  static box<T> make() safe override {
+  constexpr static box<T> make() safe override {
     return box<T>(impl<T, default_value>::make());
   }
 };
@@ -11722,36 +11769,36 @@ impl box<T> : default_value {
 // A clone of an rc or an arc is another owner of the same value.
 template<class T>
 impl rc<T> : cloneable {
-  rc<T> clone(const self^) safe override { return cpy *self; }
+  constexpr rc<T> clone(const self^) safe override { return cpy *self; }
 };
 
 template<equal T>
 impl rc<T> : equal {
-  bool eq(const self^, const rc<T>^ rhs) safe override {
+  constexpr bool eq(const self^, const rc<T>^ rhs) safe override {
     return impl<T, equal>::eq(^const **self, ^const **rhs);
   }
 };
 
 template<ordered T>
 impl rc<T> : ordered {
-  ordering cmp(const self^, const rc<T>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const rc<T>^ rhs) safe override {
     return impl<T, ordered>::cmp(^const **self, ^const **rhs);
   }
 };
 
 template<hashable T>
 impl rc<T> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return impl<T, hashable>::hash(^const **self);
   }
 };
 
 template<display T>
 impl rc<T> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     impl<T, display>::fmt(^const **self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return impl<T, display>::try_fmt(^const **self, out);
   }
 };
@@ -11761,7 +11808,7 @@ impl rc<T> : display {
 
 template<cloneable T>
 impl optional<T> : cloneable {
-  optional<T> clone(const self^) safe override {
+  constexpr optional<T> clone(const self^) safe override {
     return match(*self) -> optional<T> {
       .some(^const x) => .some(impl<T, cloneable>::clone(x));
       .none => .none;
@@ -11771,7 +11818,7 @@ impl optional<T> : cloneable {
 
 template<equal T>
 impl optional<T> : equal {
-  bool eq(const self^, const optional<T>^ rhs) safe override {
+  constexpr bool eq(const self^, const optional<T>^ rhs) safe override {
     return match(*self) -> bool {
       .some(^const a) => match(*rhs) -> bool {
         .some(^const b) => impl<T, equal>::eq(a, b);
@@ -11785,7 +11832,7 @@ impl optional<T> : equal {
 // none orders before every value.
 template<ordered T>
 impl optional<T> : ordered {
-  ordering cmp(const self^, const optional<T>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const optional<T>^ rhs) safe override {
     return match(*self) -> ordering {
       .some(^const a) => match(*rhs) -> ordering {
         .some(^const b) => impl<T, ordered>::cmp(a, b);
@@ -11798,7 +11845,7 @@ impl optional<T> : ordered {
 
 template<hashable T>
 impl optional<T> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return match(*self) -> std::size_t {
       .some(^const x) => detail::hash_combine(1, impl<T, hashable>::hash(x));
       .none => detail::hash_mix(0);
@@ -11808,12 +11855,12 @@ impl optional<T> : hashable {
 
 template<class T>
 impl optional<T> : default_value {
-  static optional<T> make() safe override { return .none; }
+  constexpr static optional<T> make() safe override { return .none; }
 };
 
 template<cloneable T, cloneable E>
 impl expected<T, E> : cloneable {
-  expected<T, E> clone(const self^) safe override {
+  constexpr expected<T, E> clone(const self^) safe override {
     return match(*self) -> expected<T, E> {
       .ok(^const x) => .ok(impl<T, cloneable>::clone(x));
       .err(^const e) => .err(impl<E, cloneable>::clone(e));
@@ -11823,7 +11870,7 @@ impl expected<T, E> : cloneable {
 
 template<equal T, equal E>
 impl expected<T, E> : equal {
-  bool eq(const self^, const expected<T, E>^ rhs) safe override {
+  constexpr bool eq(const self^, const expected<T, E>^ rhs) safe override {
     return match(*self) -> bool {
       .ok(^const a) => match(*rhs) -> bool {
         .ok(^const b) => impl<T, equal>::eq(a, b);
@@ -11848,17 +11895,17 @@ struct tuple {
   [[circle::no_unique_address_any]] Ts ...m;
 
   // A copy of each member.
-  tuple clone(const self^) safe {
+  constexpr tuple clone(const self^) safe {
     return tuple{ impl<Ts, cloneable>::clone(^const self->m)... };
   }
 
   // Whether every member equals its counterpart.
-  bool eq(const self^, const tuple^ rhs) safe {
+  constexpr bool eq(const self^, const tuple^ rhs) safe {
     return (true && ... && detail::equal_to<Ts>(^const self->m, ^const rhs->m));
   }
 
   // Lexicographic order: the first members that differ decide.
-  ordering cmp(const self^, const tuple^ rhs) safe {
+  constexpr ordering cmp(const self^, const tuple^ rhs) safe {
     ordering result = ordering::equal;
     ((result == ordering::equal
           ? (void)(result = impl<Ts, ordered>::cmp(^const self->m, ^const rhs->m))
@@ -11866,7 +11913,7 @@ struct tuple {
     return result;
   }
 
-  std::size_t hash(const self^) safe {
+  constexpr std::size_t hash(const self^) safe {
     std::size_t h = detail::hash_mix(sizeof...(Ts));
     ((h = detail::hash_combine(h, impl<Ts, hashable>::hash(^const self->m))), ...);
     return h;
@@ -11875,26 +11922,26 @@ struct tuple {
 
 template<cloneable... Ts>
 impl tuple<Ts...> : cloneable {
-  tuple<Ts...> clone(const self^) safe override { return self.clone(); }
+  constexpr tuple<Ts...> clone(const self^) safe override { return self.clone(); }
 };
 
 template<equal... Ts>
 impl tuple<Ts...> : equal {
-  bool eq(const self^, const tuple<Ts...>^ rhs) safe override {
+  constexpr bool eq(const self^, const tuple<Ts...>^ rhs) safe override {
     return self.eq(rhs);
   }
 };
 
 template<ordered... Ts>
 impl tuple<Ts...> : ordered {
-  ordering cmp(const self^, const tuple<Ts...>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const tuple<Ts...>^ rhs) safe override {
     return self.cmp(rhs);
   }
 };
 
 template<hashable... Ts>
 impl tuple<Ts...> : hashable {
-  std::size_t hash(const self^) safe override { return self.hash(); }
+  constexpr std::size_t hash(const self^) safe override { return self.hash(); }
 };
 
 // The built-in tuples, such as (int, string), implement the same interfaces
@@ -11902,7 +11949,7 @@ impl tuple<Ts...> : hashable {
 namespace detail {
 
 template<class... Ts>
-bool tuple_equal(const (Ts...,)^ a, const (Ts...,)^ b) safe {
+constexpr bool tuple_equal(const (Ts...,)^ a, const (Ts...,)^ b) safe {
   unsafe {
     auto& [...x] = *a;
     auto& [...y] = *b;
@@ -11912,7 +11959,7 @@ bool tuple_equal(const (Ts...,)^ a, const (Ts...,)^ b) safe {
 
 // The first elements that differ decide.
 template<class... Ts>
-partial tuple_compare(const (Ts...,)^ a, const (Ts...,)^ b) safe {
+constexpr partial tuple_compare(const (Ts...,)^ a, const (Ts...,)^ b) safe {
   partial result = partial::equal;
   unsafe {
     auto& [...x] = *a;
@@ -11925,7 +11972,7 @@ partial tuple_compare(const (Ts...,)^ a, const (Ts...,)^ b) safe {
 }
 
 template<class... Ts>
-std::size_t tuple_hash(const (Ts...,)^ a) safe {
+constexpr std::size_t tuple_hash(const (Ts...,)^ a) safe {
   std::size_t h = hash_mix(sizeof...(Ts));
   unsafe {
     auto& [...x] = *a;
@@ -11935,7 +11982,7 @@ std::size_t tuple_hash(const (Ts...,)^ a) safe {
 }
 
 template<class... Ts>
-(Ts...,) tuple_clone(const (Ts...,)^ a) safe {
+constexpr (Ts...,) tuple_clone(const (Ts...,)^ a) safe {
   unsafe {
     auto& [...x] = *a;
     return (impl<Ts, cloneable>::clone(^const x)...,);
@@ -11946,57 +11993,57 @@ template<class... Ts>
 
 template<cloneable... Ts>
 impl (Ts...,) : cloneable {
-  (Ts...,) clone(const self^) safe override { return detail::tuple_clone<Ts...>(self); }
+  constexpr (Ts...,) clone(const self^) safe override { return detail::tuple_clone<Ts...>(self); }
 };
 
 template<equal... Ts>
 impl (Ts...,) : equal {
-  bool eq(const self^, const (Ts...,)^ rhs) safe override {
+  constexpr bool eq(const self^, const (Ts...,)^ rhs) safe override {
     return detail::tuple_equal<Ts...>(self, rhs);
   }
 };
 
 template<ordered... Ts>
 impl (Ts...,) : ordered {
-  ordering cmp(const self^, const (Ts...,)^ rhs) safe override {
+  constexpr ordering cmp(const self^, const (Ts...,)^ rhs) safe override {
     return static_cast<ordering>(detail::tuple_compare<Ts...>(self, rhs));
   }
 };
 
 template<hashable... Ts>
 impl (Ts...,) : hashable {
-  std::size_t hash(const self^) safe override { return detail::tuple_hash<Ts...>(self); }
+  constexpr std::size_t hash(const self^) safe override { return detail::tuple_hash<Ts...>(self); }
 };
 
 // The operators of the built-in tuples, for elements that have them. The
 // compiler looks for a tuple's operators here.
 template<class... Ts>
-bool operator==(const (Ts...,)^ a, const (Ts...,)^ b) safe
+constexpr bool operator==(const (Ts...,)^ a, const (Ts...,)^ b) safe
 requires(true && ... && detail::equality<Ts>)
 {
   return detail::tuple_equal<Ts...>(a, b);
 }
 template<class... Ts>
-bool operator<(const (Ts...,)^ a, const (Ts...,)^ b) safe
+constexpr bool operator<(const (Ts...,)^ a, const (Ts...,)^ b) safe
 requires(true && ... && detail::orderable<Ts>)
 {
   return detail::tuple_compare<Ts...>(a, b) == detail::partial::less;
 }
 template<class... Ts>
-bool operator>(const (Ts...,)^ a, const (Ts...,)^ b) safe
+constexpr bool operator>(const (Ts...,)^ a, const (Ts...,)^ b) safe
 requires(true && ... && detail::orderable<Ts>)
 {
   return detail::tuple_compare<Ts...>(a, b) == detail::partial::greater;
 }
 template<class... Ts>
-bool operator<=(const (Ts...,)^ a, const (Ts...,)^ b) safe
+constexpr bool operator<=(const (Ts...,)^ a, const (Ts...,)^ b) safe
 requires(true && ... && detail::orderable<Ts>)
 {
   detail::partial c = detail::tuple_compare<Ts...>(a, b);
   return c == detail::partial::less || c == detail::partial::equal;
 }
 template<class... Ts>
-bool operator>=(const (Ts...,)^ a, const (Ts...,)^ b) safe
+constexpr bool operator>=(const (Ts...,)^ a, const (Ts...,)^ b) safe
 requires(true && ... && detail::orderable<Ts>)
 {
   detail::partial c = detail::tuple_compare<Ts...>(a, b);
@@ -12005,7 +12052,7 @@ requires(true && ... && detail::orderable<Ts>)
 
 template<cloneable T1, cloneable T2>
 impl pair<T1, T2> : cloneable {
-  pair<T1, T2> clone(const self^) safe override {
+  constexpr pair<T1, T2> clone(const self^) safe override {
     return pair<T1, T2>(impl<T1, cloneable>::clone(^const self->first),
                         impl<T2, cloneable>::clone(^const self->second));
   }
@@ -12013,7 +12060,7 @@ impl pair<T1, T2> : cloneable {
 
 template<equal T1, equal T2>
 impl pair<T1, T2> : equal {
-  bool eq(const self^, const pair<T1, T2>^ rhs) safe override {
+  constexpr bool eq(const self^, const pair<T1, T2>^ rhs) safe override {
     return impl<T1, equal>::eq(^const self->first, ^const rhs->first) &&
            impl<T2, equal>::eq(^const self->second, ^const rhs->second);
   }
@@ -12022,7 +12069,7 @@ impl pair<T1, T2> : equal {
 // The first members decide unless they are equal.
 template<ordered T1, ordered T2>
 impl pair<T1, T2> : ordered {
-  ordering cmp(const self^, const pair<T1, T2>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const pair<T1, T2>^ rhs) safe override {
     ordering o = impl<T1, ordered>::cmp(^const self->first, ^const rhs->first);
     if (o != ordering::equal) return o;
     return impl<T2, ordered>::cmp(^const self->second, ^const rhs->second);
@@ -12031,7 +12078,7 @@ impl pair<T1, T2> : ordered {
 
 template<hashable T1, hashable T2>
 impl pair<T1, T2> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_combine(impl<T1, hashable>::hash(^const self->first),
                                 impl<T2, hashable>::hash(^const self->second));
   }
@@ -12039,7 +12086,7 @@ impl pair<T1, T2> : hashable {
 
 template<default_value T1, default_value T2>
 impl pair<T1, T2> : default_value {
-  static pair<T1, T2> make() safe override {
+  constexpr static pair<T1, T2> make() safe override {
     return pair<T1, T2>(impl<T1, default_value>::make(),
                         impl<T2, default_value>::make());
   }
@@ -12050,7 +12097,7 @@ impl pair<T1, T2> : default_value {
 
 template<cloneable T>
 impl vector<T> : cloneable {
-  vector<T> clone(const self^) safe override {
+  constexpr vector<T> clone(const self^) safe override {
     const [T; dyn]^ s = self.slice();
     std::size_t n = (*s)~length;
     vector<T> out = vector<T>::with_capacity(n);
@@ -12062,7 +12109,7 @@ impl vector<T> : cloneable {
 
 template<equal T>
 impl vector<T> : equal {
-  bool eq(const self^, const vector<T>^ rhs) safe override {
+  constexpr bool eq(const self^, const vector<T>^ rhs) safe override {
     return detail::eq_slices<T>(self.slice(), rhs.slice());
   }
 };
@@ -12070,26 +12117,26 @@ impl vector<T> : equal {
 // The first differing element decides, and a prefix orders first.
 template<ordered T>
 impl vector<T> : ordered {
-  ordering cmp(const self^, const vector<T>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const vector<T>^ rhs) safe override {
     return detail::cmp_slices<T>(self.slice(), rhs.slice());
   }
 };
 
 template<hashable T>
 impl vector<T> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_slice<T>(self.slice());
   }
 };
 
 template<class T>
 impl vector<T> : default_value {
-  static vector<T> make() safe override { return vector<T>(); }
+  constexpr static vector<T> make() safe override { return vector<T>(); }
 };
 
 template<cloneable T>
 impl deque<T> : cloneable {
-  deque<T> clone(const self^) safe override {
+  constexpr deque<T> clone(const self^) safe override {
     deque<T> out{};
     for (std::size_t i = 0; i < self.size(); ++i)
       mut out.push_back(impl<T, cloneable>::clone(^const self[i]));
@@ -12099,7 +12146,7 @@ impl deque<T> : cloneable {
 
 template<equal T>
 impl deque<T> : equal {
-  bool eq(const self^, const deque<T>^ rhs) safe override {
+  constexpr bool eq(const self^, const deque<T>^ rhs) safe override {
     if (self.size() != rhs.size()) return false;
     for (std::size_t i = 0; i < self.size(); ++i)
       if (!impl<T, equal>::eq(^const self[i], ^const rhs[i])) return false;
@@ -12109,14 +12156,14 @@ impl deque<T> : equal {
 
 template<class T>
 impl deque<T> : default_value {
-  static deque<T> make() safe override { return deque<T>(); }
+  constexpr static deque<T> make() safe override { return deque<T>(); }
 };
 
 // A copy is ordered, or placed, as the original is.
 template<cloneable K, cloneable V, class Less>
 requires(is_clone_v<Less>)
 impl map<K, V, Less> : cloneable {
-  map<K, V, Less> clone(const self^) safe override {
+  constexpr map<K, V, Less> clone(const self^) safe override {
     map<K, V, Less> out(cpy *self.key_comp());
     for (const map_entry<K, V>^ e : self.iter())
       mut out.insert(impl<K, cloneable>::clone(^const e->key),
@@ -12128,7 +12175,7 @@ impl map<K, V, Less> : cloneable {
 // Two maps are equal when they hold equal keys with equal values.
 template<equal K, equal V, class Less>
 impl map<K, V, Less> : equal {
-  bool eq(const self^, const map<K, V, Less>^ rhs) safe override {
+  constexpr bool eq(const self^, const map<K, V, Less>^ rhs) safe override {
     if (self.size() != rhs.size()) return false;
     auto other = rhs.iter();
     for (const map_entry<K, V>^ a : self.iter()) {
@@ -12143,13 +12190,13 @@ impl map<K, V, Less> : equal {
 template<class K, class V, class Less>
 requires(std::is_default_constructible_v<Less>)
 impl map<K, V, Less> : default_value {
-  static map<K, V, Less> make() safe override { return map<K, V, Less>(); }
+  constexpr static map<K, V, Less> make() safe override { return map<K, V, Less>(); }
 };
 
 template<cloneable K, cloneable V, class Less>
 requires(is_clone_v<Less>)
 impl flat_map<K, V, Less> : cloneable {
-  flat_map<K, V, Less> clone(const self^) safe override {
+  constexpr flat_map<K, V, Less> clone(const self^) safe override {
     flat_map<K, V, Less> out(cpy *self.key_comp());
     for (const map_entry<K, V>^ e : self.iter())
       mut out.insert(impl<K, cloneable>::clone(^const e->key),
@@ -12160,7 +12207,7 @@ impl flat_map<K, V, Less> : cloneable {
 
 template<equal K, equal V, class Less>
 impl flat_map<K, V, Less> : equal {
-  bool eq(const self^, const flat_map<K, V, Less>^ rhs) safe override {
+  constexpr bool eq(const self^, const flat_map<K, V, Less>^ rhs) safe override {
     const [map_entry<K, V>; dyn]^ a = self.entries();
     const [map_entry<K, V>; dyn]^ b = rhs.entries();
     std::size_t n = (*a)~length;
@@ -12176,13 +12223,13 @@ impl flat_map<K, V, Less> : equal {
 template<class K, class V, class Less>
 requires(std::is_default_constructible_v<Less>)
 impl flat_map<K, V, Less> : default_value {
-  static flat_map<K, V, Less> make() safe override { return flat_map<K, V, Less>(); }
+  constexpr static flat_map<K, V, Less> make() safe override { return flat_map<K, V, Less>(); }
 };
 
 template<cloneable K, class Less>
 requires(is_clone_v<Less>)
 impl set<K, Less> : cloneable {
-  set<K, Less> clone(const self^) safe override {
+  constexpr set<K, Less> clone(const self^) safe override {
     set<K, Less> out(cpy *self.key_comp());
     for (const K^ k : self.iter()) mut out.insert(impl<K, cloneable>::clone(k));
     return rel out;
@@ -12191,7 +12238,7 @@ impl set<K, Less> : cloneable {
 
 template<equal K, class Less>
 impl set<K, Less> : equal {
-  bool eq(const self^, const set<K, Less>^ rhs) safe override {
+  constexpr bool eq(const self^, const set<K, Less>^ rhs) safe override {
     if (self.size() != rhs.size()) return false;
     auto other = rhs.iter();
     for (const K^ k : self.iter())
@@ -12203,7 +12250,7 @@ impl set<K, Less> : equal {
 // Sets compare key by key in their order, as sequences do.
 template<ordered K, class Less>
 impl set<K, Less> : ordered {
-  ordering cmp(const self^, const set<K, Less>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const set<K, Less>^ rhs) safe override {
     auto other = rhs.iter();
     for (const K^ k : self.iter()) {
       optional<const K^> b = mut other.next();
@@ -12217,7 +12264,7 @@ impl set<K, Less> : ordered {
 
 template<hashable K, class Less>
 impl set<K, Less> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     std::size_t h = detail::hash_mix(static_cast<std::uint64_t>(self.size()));
     for (const K^ k : self.iter()) h = detail::hash_combine(h, impl<K, hashable>::hash(k));
     return h;
@@ -12227,13 +12274,13 @@ impl set<K, Less> : hashable {
 template<class K, class Less>
 requires(std::is_default_constructible_v<Less>)
 impl set<K, Less> : default_value {
-  static set<K, Less> make() safe override { return set<K, Less>(); }
+  constexpr static set<K, Less> make() safe override { return set<K, Less>(); }
 };
 
 template<cloneable K, class Less>
 requires(is_clone_v<Less>)
 impl flat_set<K, Less> : cloneable {
-  flat_set<K, Less> clone(const self^) safe override {
+  constexpr flat_set<K, Less> clone(const self^) safe override {
     flat_set<K, Less> out(cpy *self.key_comp());
     for (const K^ k : self.iter()) mut out.insert(impl<K, cloneable>::clone(k));
     return rel out;
@@ -12242,21 +12289,21 @@ impl flat_set<K, Less> : cloneable {
 
 template<equal K, class Less>
 impl flat_set<K, Less> : equal {
-  bool eq(const self^, const flat_set<K, Less>^ rhs) safe override {
+  constexpr bool eq(const self^, const flat_set<K, Less>^ rhs) safe override {
     return detail::eq_slices<K>(self.slice(), rhs.slice());
   }
 };
 
 template<ordered K, class Less>
 impl flat_set<K, Less> : ordered {
-  ordering cmp(const self^, const flat_set<K, Less>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const flat_set<K, Less>^ rhs) safe override {
     return detail::cmp_slices<K>(self.slice(), rhs.slice());
   }
 };
 
 template<hashable K, class Less>
 impl flat_set<K, Less> : hashable {
-  std::size_t hash(const self^) safe override {
+  constexpr std::size_t hash(const self^) safe override {
     return detail::hash_slice<K>(self.slice());
   }
 };
@@ -12264,13 +12311,13 @@ impl flat_set<K, Less> : hashable {
 template<class K, class Less>
 requires(std::is_default_constructible_v<Less>)
 impl flat_set<K, Less> : default_value {
-  static flat_set<K, Less> make() safe override { return flat_set<K, Less>(); }
+  constexpr static flat_set<K, Less> make() safe override { return flat_set<K, Less>(); }
 };
 
 template<cloneable K, cloneable V, class Hash>
 requires(is_clone_v<Hash>)
 impl unordered_map<K, V, Hash> : cloneable {
-  unordered_map<K, V, Hash> clone(const self^) safe override {
+  constexpr unordered_map<K, V, Hash> clone(const self^) safe override {
     unordered_map<K, V, Hash> out(cpy *self.hash_function());
     for (const map_entry<K, V>^ e : self.iter())
       mut out.insert(impl<K, cloneable>::clone(^const e->key),
@@ -12282,7 +12329,7 @@ impl unordered_map<K, V, Hash> : cloneable {
 // Equal when each holds the other's keys with equal values, in any order.
 template<class K, equal V, class Hash>
 impl unordered_map<K, V, Hash> : equal {
-  bool eq(const self^, const unordered_map<K, V, Hash>^ rhs) safe override {
+  constexpr bool eq(const self^, const unordered_map<K, V, Hash>^ rhs) safe override {
     if (self.size() != rhs.size()) return false;
     for (const map_entry<K, V>^ e : self.iter()) {
       optional<const V^> other = rhs.get(^const e->key);
@@ -12296,13 +12343,13 @@ impl unordered_map<K, V, Hash> : equal {
 template<class K, class V, class Hash>
 requires(std::is_default_constructible_v<Hash>)
 impl unordered_map<K, V, Hash> : default_value {
-  static unordered_map<K, V, Hash> make() safe override { return unordered_map<K, V, Hash>(); }
+  constexpr static unordered_map<K, V, Hash> make() safe override { return unordered_map<K, V, Hash>(); }
 };
 
 template<cloneable K, class Hash>
 requires(is_clone_v<Hash>)
 impl unordered_set<K, Hash> : cloneable {
-  unordered_set<K, Hash> clone(const self^) safe override {
+  constexpr unordered_set<K, Hash> clone(const self^) safe override {
     unordered_set<K, Hash> out(cpy *self.hash_function());
     for (const K^ k : self.iter()) mut out.insert(impl<K, cloneable>::clone(k));
     return rel out;
@@ -12311,7 +12358,7 @@ impl unordered_set<K, Hash> : cloneable {
 
 template<class K, class Hash>
 impl unordered_set<K, Hash> : equal {
-  bool eq(const self^, const unordered_set<K, Hash>^ rhs) safe override {
+  constexpr bool eq(const self^, const unordered_set<K, Hash>^ rhs) safe override {
     if (self.size() != rhs.size()) return false;
     for (const K^ k : self.iter())
       if (!rhs.contains(k)) return false;
@@ -12322,7 +12369,7 @@ impl unordered_set<K, Hash> : equal {
 template<class K, class Hash>
 requires(std::is_default_constructible_v<Hash>)
 impl unordered_set<K, Hash> : default_value {
-  static unordered_set<K, Hash> make() safe override { return unordered_set<K, Hash>(); }
+  constexpr static unordered_set<K, Hash> make() safe override { return unordered_set<K, Hash>(); }
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -12331,63 +12378,63 @@ impl unordered_set<K, Hash> : default_value {
 template<class T>
 requires(is_clone_v<T>)
 impl stack<T> : cloneable {
-  stack<T> clone(const self^) safe override { return cpy *self; }
+  constexpr stack<T> clone(const self^) safe override { return cpy *self; }
 };
 
 template<class T>
 impl stack<T> : default_value {
-  static stack<T> make() safe override { return stack<T>(); }
+  constexpr static stack<T> make() safe override { return stack<T>(); }
 };
 
 template<class T>
 requires(is_clone_v<T>)
 impl queue<T> : cloneable {
-  queue<T> clone(const self^) safe override { return cpy *self; }
+  constexpr queue<T> clone(const self^) safe override { return cpy *self; }
 };
 
 template<class T>
 impl queue<T> : default_value {
-  static queue<T> make() safe override { return queue<T>(); }
+  constexpr static queue<T> make() safe override { return queue<T>(); }
 };
 
 template<class Clock>
 impl chrono::time_point<Clock> : cloneable {
-  chrono::time_point<Clock> clone(const self^) safe override { return *self; }
+  constexpr chrono::time_point<Clock> clone(const self^) safe override { return *self; }
 };
 
 template<class Clock>
 impl chrono::time_point<Clock> : equal {
-  bool eq(const self^, const chrono::time_point<Clock>^ rhs) safe override {
+  constexpr bool eq(const self^, const chrono::time_point<Clock>^ rhs) safe override {
     return *self == *rhs;
   }
 };
 
 template<class Clock>
 impl chrono::time_point<Clock> : ordered {
-  ordering cmp(const self^, const chrono::time_point<Clock>^ rhs) safe override {
+  constexpr ordering cmp(const self^, const chrono::time_point<Clock>^ rhs) safe override {
     if (*self < *rhs) return ordering::less;
     return *self == *rhs ? ordering::equal : ordering::greater;
   }
 };
 
 impl chrono::duration : cloneable {
-  chrono::duration clone(const self^) safe override { return *self; }
+  constexpr chrono::duration clone(const self^) safe override { return *self; }
 };
 
 impl chrono::duration : equal {
-  bool eq(const self^, const chrono::duration^ rhs) safe override { return *self == *rhs; }
+  constexpr bool eq(const self^, const chrono::duration^ rhs) safe override { return *self == *rhs; }
 };
 
 impl chrono::duration : ordered {
-  ordering cmp(const self^, const chrono::duration^ rhs) safe override {
+  constexpr ordering cmp(const self^, const chrono::duration^ rhs) safe override {
     if (*self < *rhs) return ordering::less;
     return *self == *rhs ? ordering::equal : ordering::greater;
   }
 };
 
 impl parse_error : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<parse_error>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<parse_error>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     string_view text = "";
     switch (*self) {
     case parse_error::empty: text = "no digits to parse"; break;
@@ -12417,13 +12464,13 @@ impl parse_error : error {
 // into<To>(x) converts x, and is the only spelling generic code needs.
 template<class T>
 interface from {
-  static self_type from(T value) safe;
+  constexpr static self_type from(T value) safe;
 };
 
 // x converted to To, for every To that implements from<From>.
 template<class To, class From>
 requires(impl<To, from<From>>)
-To into(From x) safe {
+constexpr To into(From x) safe {
   return impl<To, from<From>>::from(rel x);
 }
 
@@ -12450,29 +12497,29 @@ concept lossless =
 template<class To, class From>
 requires(detail::lossless<To, From>)
 impl To : from<From> {
-  static To from(From value) safe override { return static_cast<To>(value); }
+  constexpr static To from(From value) safe override { return static_cast<To>(value); }
 };
 
 template<class CharT>
 impl basic_string<CharT> : from<basic_string_view<CharT>> {
-  static basic_string<CharT> from(basic_string_view<CharT> value) safe override {
+  constexpr static basic_string<CharT> from(basic_string_view<CharT> value) safe override {
     return basic_string<CharT>(value);
   }
 };
 
 template<class T>
 impl optional<T> : from<T> {
-  static optional<T> from(T value) safe override { return .some(rel value); }
+  constexpr static optional<T> from(T value) safe override { return .some(rel value); }
 };
 
 template<class T>
 impl box<T> : from<T> {
-  static box<T> from(T value) safe override { return box<T>(rel value); }
+  constexpr static box<T> from(T value) safe override { return box<T>(rel value); }
 };
 
 template<class T>
 impl rc<T> : from<T> {
-  static rc<T> from(T value) safe override { return rc<T>(rel value); }
+  constexpr static rc<T> from(T value) safe override { return rc<T>(rel value); }
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -12508,19 +12555,19 @@ public:
   using source_type = typename impl<I, iterator>::item_type;
   using item_type = decltype(std::declval<F&>()(std::declval<source_type>()));
 
-  transform_iterator(I it, F f) safe
+  constexpr transform_iterator(I it, F f) safe
     : it_(rel it), f_(rel f)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     return match(impl<I, iterator>::next(^self->it_)) -> optional<item_type> {
       .some(x) => .some(mut self->f_(rel x));
       .none => .none;
     };
   }
 
-  optional<item_type> next_back(self^) safe requires detail::double_ended<I> {
+  constexpr optional<item_type> next_back(self^) safe requires detail::double_ended<I> {
     return match(mut self->it_.next_back()) -> optional<item_type> {
       .some(x) => .some(mut self->f_(rel x));
       .none => .none;
@@ -12529,7 +12576,7 @@ public:
 };
 
 template<iterator I, class F>
-transform_iterator<I, F> transform(I it, F f) safe {
+constexpr transform_iterator<I, F> transform(I it, F f) safe {
   return transform_iterator<I, F>(rel it, rel f);
 }
 
@@ -12543,12 +12590,12 @@ class filter_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  filter_iterator(I it, P pred) safe
+  constexpr filter_iterator(I it, P pred) safe
     : it_(rel it), pred_(rel pred)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     while (true) {
       optional<item_type> x = impl<I, iterator>::next(^self->it_);
       if (x.is_none()) return .none;
@@ -12560,7 +12607,7 @@ public:
     }
   }
 
-  optional<item_type> next_back(self^) safe requires detail::double_ended<I> {
+  constexpr optional<item_type> next_back(self^) safe requires detail::double_ended<I> {
     while (true) {
       optional<item_type> x = mut self->it_.next_back();
       if (x.is_none()) return .none;
@@ -12574,7 +12621,7 @@ public:
 };
 
 template<iterator I, class P>
-filter_iterator<I, P> filter(I it, P pred) safe {
+constexpr filter_iterator<I, P> filter(I it, P pred) safe {
   return filter_iterator<I, P>(rel it, rel pred);
 }
 
@@ -12588,12 +12635,12 @@ class enumerate_iterator
 public:
   using item_type = pair<std::size_t, typename impl<I, iterator>::item_type>;
 
-  explicit enumerate_iterator(I it) safe
+  constexpr explicit enumerate_iterator(I it) safe
     : it_(rel it), index_(0)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     optional<typename impl<I, iterator>::item_type> x =
         impl<I, iterator>::next(^self->it_);
     if (x.is_none()) return .none;
@@ -12604,7 +12651,7 @@ public:
 };
 
 template<iterator I>
-enumerate_iterator<I> enumerate(I it) safe {
+constexpr enumerate_iterator<I> enumerate(I it) safe {
   return enumerate_iterator<I>(rel it);
 }
 
@@ -12618,12 +12665,12 @@ class take_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  take_iterator(I it, std::size_t n) safe
+  constexpr take_iterator(I it, std::size_t n) safe
     : it_(rel it), left_(n)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     if (self->left_ == 0) return .none;
     --self->left_;
     return impl<I, iterator>::next(^self->it_);
@@ -12631,7 +12678,7 @@ public:
 };
 
 template<iterator I>
-take_iterator<I> take(I it, std::size_t n) safe {
+constexpr take_iterator<I> take(I it, std::size_t n) safe {
   return take_iterator<I>(rel it, n);
 }
 
@@ -12645,12 +12692,12 @@ class drop_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  drop_iterator(I it, std::size_t n) safe
+  constexpr drop_iterator(I it, std::size_t n) safe
     : it_(rel it), skip_(n)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     while (self->skip_ != 0) {
       --self->skip_;
       if (impl<I, iterator>::next(^self->it_).is_none()) {
@@ -12663,7 +12710,7 @@ public:
 };
 
 template<iterator I>
-drop_iterator<I> drop(I it, std::size_t n) safe {
+constexpr drop_iterator<I> drop(I it, std::size_t n) safe {
   return drop_iterator<I>(rel it, n);
 }
 
@@ -12678,12 +12725,12 @@ public:
   using item_type = pair<typename impl<A, iterator>::item_type,
                          typename impl<B, iterator>::item_type>;
 
-  zip_iterator(A a, B b) safe
+  constexpr zip_iterator(A a, B b) safe
     : a_(rel a), b_(rel b)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     optional<typename impl<A, iterator>::item_type> x =
         impl<A, iterator>::next(^self->a_);
     if (x.is_none()) return .none;
@@ -12695,7 +12742,7 @@ public:
 };
 
 template<iterator A, iterator B>
-zip_iterator<A, B> zip(A a, B b) safe {
+constexpr zip_iterator<A, B> zip(A a, B b) safe {
   return zip_iterator<A, B>(rel a, rel b);
 }
 
@@ -12712,12 +12759,12 @@ public:
                      typename impl<B, iterator>::item_type,
                      typename impl<C, iterator>::item_type);
 
-  zip3_iterator(A a, B b, C c) safe
+  constexpr zip3_iterator(A a, B b, C c) safe
     : a_(rel a), b_(rel b), c_(rel c)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     optional<typename impl<A, iterator>::item_type> x =
         impl<A, iterator>::next(^self->a_);
     if (x.is_none()) return .none;
@@ -12732,7 +12779,7 @@ public:
 };
 
 template<iterator A, iterator B, iterator C>
-zip3_iterator<A, B, C> zip(A a, B b, C c) safe {
+constexpr zip3_iterator<A, B, C> zip(A a, B b, C c) safe {
   return zip3_iterator<A, B, C>(rel a, rel b, rel c);
 }
 
@@ -12747,12 +12794,12 @@ class concat_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  explicit concat_iterator([I; N] its) safe
+  constexpr explicit concat_iterator([I; N] its) safe
     : its_(rel its), at_(0)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     while (self->at_ < N) {
       optional<item_type> x = impl<I, iterator>::next(^self->its_[self->at_]);
       if (x.is_some()) return rel x;
@@ -12763,17 +12810,17 @@ public:
 };
 
 template<iterator I>
-concat_iterator<I, 2> concat(I a, I b) safe {
+constexpr concat_iterator<I, 2> concat(I a, I b) safe {
   return concat_iterator<I, 2>([I; 2]{rel a, rel b});
 }
 
 template<iterator I>
-concat_iterator<I, 3> concat(I a, I b, I c) safe {
+constexpr concat_iterator<I, 3> concat(I a, I b, I c) safe {
   return concat_iterator<I, 3>([I; 3]{rel a, rel b, rel c});
 }
 
 template<iterator I>
-concat_iterator<I, 4> concat(I a, I b, I c, I d) safe {
+constexpr concat_iterator<I, 4> concat(I a, I b, I c, I d) safe {
   return concat_iterator<I, 4>([I; 4]{rel a, rel b, rel c, rel d});
 }
 
@@ -12788,18 +12835,18 @@ class by_ref_iterator/(a)
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  explicit by_ref_iterator(I^/a it) safe
+  constexpr explicit by_ref_iterator(I^/a it) safe
     : it_(it)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     return impl<I, iterator>::next(^*self->it_);
   }
 };
 
 template<iterator I>
-by_ref_iterator<I> by_ref(I^ it) safe {
+constexpr by_ref_iterator<I> by_ref(I^ it) safe {
   return by_ref_iterator<I>(it);
 }
 
@@ -12826,23 +12873,23 @@ class reverse_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  explicit reverse_iterator(I it) safe
+  constexpr explicit reverse_iterator(I it) safe
     : it_(rel it)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     return mut self->it_.next_back();
   }
 
-  optional<item_type> next_back(self^) safe {
+  constexpr optional<item_type> next_back(self^) safe {
     return impl<I, iterator>::next(^self->it_);
   }
 };
 
 template<iterator I>
   requires detail::double_ended<I>
-reverse_iterator<I> reverse(I it) safe {
+constexpr reverse_iterator<I> reverse(I it) safe {
   return reverse_iterator<I>(rel it);
 }
 
@@ -12858,12 +12905,12 @@ class take_while_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  take_while_iterator(I it, P pred) safe
+  constexpr take_while_iterator(I it, P pred) safe
     : it_(rel it), pred_(rel pred), done_(false)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     if (self->done_) return .none;
     optional<item_type> x = impl<I, iterator>::next(^self->it_);
     bool keep = match(x) -> bool {
@@ -12877,7 +12924,7 @@ public:
 };
 
 template<iterator I, class P>
-take_while_iterator<I, P> take_while(I it, P pred) safe {
+constexpr take_while_iterator<I, P> take_while(I it, P pred) safe {
   return take_while_iterator<I, P>(rel it, rel pred);
 }
 
@@ -12893,12 +12940,12 @@ class drop_while_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  drop_while_iterator(I it, P pred) safe
+  constexpr drop_while_iterator(I it, P pred) safe
     : it_(rel it), pred_(rel pred), dropping_(true)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     while (self->dropping_) {
       optional<item_type> x = impl<I, iterator>::next(^self->it_);
       bool drop = match(x) -> bool {
@@ -12915,7 +12962,7 @@ public:
 };
 
 template<iterator I, class P>
-drop_while_iterator<I, P> drop_while(I it, P pred) safe {
+constexpr drop_while_iterator<I, P> drop_while(I it, P pred) safe {
   return drop_while_iterator<I, P>(rel it, rel pred);
 }
 
@@ -12930,13 +12977,13 @@ class stride_iterator
 public:
   using item_type = typename impl<I, iterator>::item_type;
 
-  stride_iterator(I it, std::size_t step) safe
+  constexpr stride_iterator(I it, std::size_t step) safe
     : it_(rel it), step_(step), started_(false)
   {
     if (step == 0) panic("views::stride with a step of zero");
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     if (self->started_) {
       for (std::size_t i = 1; i < self->step_; ++i)
         if (impl<I, iterator>::next(^self->it_).is_none()) return .none;
@@ -12947,7 +12994,7 @@ public:
 };
 
 template<iterator I>
-stride_iterator<I> stride(I it, std::size_t step) safe {
+constexpr stride_iterator<I> stride(I it, std::size_t step) safe {
   return stride_iterator<I>(rel it, step);
 }
 
@@ -12964,12 +13011,12 @@ class join_iterator
 public:
   using item_type = typename impl<inner_type, iterator>::item_type;
 
-  explicit join_iterator(I it) safe
+  constexpr explicit join_iterator(I it) safe
     : it_(rel it), inner_(.none)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     while (true) {
       optional<item_type> x = match(mut self->inner_) -> optional<item_type> {
         .some(^inner) => impl<inner_type, iterator>::next(inner);
@@ -12985,14 +13032,14 @@ public:
 
 template<iterator I>
   requires (impl<typename impl<I, iterator>::item_type, iterator>)
-join_iterator<I> join(I it) safe {
+constexpr join_iterator<I> join(I it) safe {
   return join_iterator<I>(rel it);
 }
 
 // The items of the iterators f gives for each item in turn (Rust's
 // flat_map): views::join(views::transform(it, f)).
 template<iterator I, class F>
-join_iterator<transform_iterator<I, F>> flat_map(I it, F f) safe {
+constexpr join_iterator<transform_iterator<I, F>> flat_map(I it, F f) safe {
   return join_iterator<transform_iterator<I, F>>(transform_iterator<I, F>(rel it, rel f));
 }
 
@@ -13010,14 +13057,14 @@ private:
   optional<optional<item_type>> peeked_;
 
 public:
-  explicit peekable_iterator(I it) safe
+  constexpr explicit peekable_iterator(I it) safe
     : it_(rel it), peeked_(.none)
   {
   }
 
   // A shared borrow of the next item, which stays to be given by next;
   // none at the end.
-  optional<const item_type^> peek(self^) safe {
+  constexpr optional<const item_type^> peek(self^) safe {
     if (self->peeked_.is_none()) {
       optional<optional<item_type>> fresh = .some(impl<I, iterator>::next(^self->it_));
       std2::replace<optional<optional<item_type>>>(^self->peeked_, rel fresh);
@@ -13034,7 +13081,7 @@ public:
   // The next item if pred, given a shared borrow of it, is true; otherwise
   // none, and the item stays to be given by next.
   template<class P>
-  optional<item_type> next_if(self^, P pred) safe {
+  constexpr optional<item_type> next_if(self^, P pred) safe {
     bool take = match(self.peek()) -> bool {
       .some(x) => mut pred(x);
       .none => false;
@@ -13043,7 +13090,7 @@ public:
     return self.next();
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     optional<optional<item_type>> p = mut self->peeked_.take();
     if (p.is_some()) return (rel p).or_panic();
     return impl<I, iterator>::next(^self->it_);
@@ -13051,7 +13098,7 @@ public:
 };
 
 template<iterator I>
-peekable_iterator<I> peekable(I it) safe {
+constexpr peekable_iterator<I> peekable(I it) safe {
   return peekable_iterator<I>(rel it);
 }
 
@@ -13071,12 +13118,12 @@ class scan_iterator
 public:
   using item_type = typename detail::optional_value<result_type>::type;
 
-  scan_iterator(I it, S state, F f) safe
+  constexpr scan_iterator(I it, S state, F f) safe
     : it_(rel it), state_(rel state), f_(rel f), done_(false)
   {
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     if (self->done_) return .none;
     optional<source_type> x = impl<I, iterator>::next(^self->it_);
     if (x.is_none()) {
@@ -13090,7 +13137,7 @@ public:
 };
 
 template<iterator I, class S, class F>
-scan_iterator<I, S, F> scan(I it, S state, F f) safe {
+constexpr scan_iterator<I, S, F> scan(I it, S state, F f) safe {
   return scan_iterator<I, S, F>(rel it, rel state, rel f);
 }
 
@@ -13105,19 +13152,19 @@ class iota_iterator
 public:
   using item_type = T;
 
-  iota_iterator(T first, T last) noexcept safe
+  constexpr iota_iterator(T first, T last) noexcept safe
     : next_(first), last_(last)
   {
   }
 
-  optional<T> next(self^) noexcept safe {
+  constexpr optional<T> next(self^) noexcept safe {
     if (self->next_ >= self->last_) return .none;
     T x = self->next_;
     self->next_ = static_cast<T>(x + 1);
     return .some(x);
   }
 
-  optional<T> next_back(self^) noexcept safe {
+  constexpr optional<T> next_back(self^) noexcept safe {
     if (self->next_ >= self->last_) return .none;
     self->last_ = static_cast<T>(self->last_ - 1);
     return .some(self->last_);
@@ -13135,12 +13182,12 @@ class iota_from_iterator
 public:
   using item_type = T;
 
-  explicit iota_from_iterator(T first) noexcept safe
+  constexpr explicit iota_from_iterator(T first) noexcept safe
     : next_(first), done_(false)
   {
   }
 
-  optional<T> next(self^) safe {
+  constexpr optional<T> next(self^) safe {
     if (self->done_) panic("views::iota went past the largest value of its type");
     T x = self->next_;
     if (x == std2::detail::integer_max<T>()) self->done_ = true;
@@ -13150,12 +13197,12 @@ public:
 };
 
 template<std2::detail::integer T>
-iota_iterator<T> iota(T first, std::type_identity_t<T> last) noexcept safe {
+constexpr iota_iterator<T> iota(T first, std::type_identity_t<T> last) noexcept safe {
   return iota_iterator<T>(first, last);
 }
 
 template<std2::detail::integer T>
-iota_from_iterator<T> iota(T first) noexcept safe {
+constexpr iota_from_iterator<T> iota(T first) noexcept safe {
   return iota_from_iterator<T>(first);
 }
 
@@ -13170,12 +13217,12 @@ class repeat_iterator
 public:
   using item_type = T;
 
-  repeat_iterator(T value, std::size_t n, bool endless) safe
+  constexpr repeat_iterator(T value, std::size_t n, bool endless) safe
     : value_(rel value), left_(n), endless_(endless)
   {
   }
 
-  optional<T> next(self^) safe {
+  constexpr optional<T> next(self^) safe {
     if (!self->endless_) {
       if (self->left_ == 0) return .none;
       --self->left_;
@@ -13186,13 +13233,13 @@ public:
 
 template<class T+>
 requires(is_clone_v<T>)
-repeat_iterator<T> repeat(T value) safe {
+constexpr repeat_iterator<T> repeat(T value) safe {
   return repeat_iterator<T>(rel value, 0, true);
 }
 
 template<class T+>
 requires(is_clone_v<T>)
-repeat_iterator<T> repeat(T value, std::size_t n) safe {
+constexpr repeat_iterator<T> repeat(T value, std::size_t n) safe {
   return repeat_iterator<T>(rel value, n, false);
 }
 
@@ -13205,27 +13252,27 @@ class single_iterator
 public:
   using item_type = T;
 
-  explicit single_iterator(optional<T> value) safe
+  constexpr explicit single_iterator(optional<T> value) safe
     : value_(rel value)
   {
   }
 
-  optional<T> next(self^) safe {
+  constexpr optional<T> next(self^) safe {
     return std2::replace<optional<T>>(^self->value_, .none);
   }
 
-  optional<T> next_back(self^) safe {
+  constexpr optional<T> next_back(self^) safe {
     return self.next();
   }
 };
 
 template<class T+>
-single_iterator<T> single(T value) safe {
+constexpr single_iterator<T> single(T value) safe {
   return single_iterator<T>(.some(rel value));
 }
 
 template<class T>
-single_iterator<T> empty() safe {
+constexpr single_iterator<T> empty() safe {
   return single_iterator<T>(.none);
 }
 
@@ -13241,13 +13288,13 @@ class chunk_iterator
 public:
   using item_type = vector<typename impl<I, iterator>::item_type>;
 
-  chunk_iterator(I it, std::size_t n) safe
+  constexpr chunk_iterator(I it, std::size_t n) safe
     : it_(rel it), n_(n), done_(false)
   {
     if (n == 0) panic("views::chunk of zero items");
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     item_type out{};
     while (!self->done_ && out.size() < self->n_) {
       optional<typename impl<I, iterator>::item_type> x =
@@ -13261,7 +13308,7 @@ public:
 };
 
 template<iterator I>
-chunk_iterator<I> chunk(I it, std::size_t n) safe {
+constexpr chunk_iterator<I> chunk(I it, std::size_t n) safe {
   return chunk_iterator<I>(rel it, n);
 }
 
@@ -13279,13 +13326,13 @@ class slide_iterator
 public:
   using item_type = window_type;
 
-  slide_iterator(I it, std::size_t n) safe
+  constexpr slide_iterator(I it, std::size_t n) safe
     : it_(rel it), n_(n), last_()
   {
     if (n == 0) panic("views::slide of zero items");
   }
 
-  optional<item_type> next(self^) safe {
+  constexpr optional<item_type> next(self^) safe {
     if (self->last_.size() == self->n_) mut self->last_.erase(0, 1);
     while (self->last_.size() < self->n_) {
       optional<typename impl<I, iterator>::item_type> x =
@@ -13299,7 +13346,7 @@ public:
 
 template<iterator I>
 requires(is_clone_v<typename impl<I, iterator>::item_type>)
-slide_iterator<I> slide(I it, std::size_t n) safe {
+constexpr slide_iterator<I> slide(I it, std::size_t n) safe {
   return slide_iterator<I>(rel it, n);
 }
 
@@ -13309,7 +13356,7 @@ namespace detail {
 // relocated. A view over mutable borrows can't be copied: two copies would
 // yield the same element twice.
 template<class V>
-V copy_view(const V^ v) safe {
+constexpr V copy_view(const V^ v) safe {
   static_assert(std::is_copy_constructible_v<V>,
                 "a view over mutable borrows can't be copied: iterate it "
                 "with 'rel v', or with 'views::by_ref(^v)' to keep it");
@@ -13325,7 +13372,7 @@ impl views::by_ref_iterator<I>: iterator
 {
   using item_type = typename impl<I, iterator>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13336,16 +13383,16 @@ impl views::by_ref_iterator<I>: make_iter {
   using iter_mut_type = views::by_ref_iterator<I>;
   using into_iter_type = views::by_ref_iterator<I>;
 
-  iter_type iter(const self^) safe override {
+  constexpr iter_type iter(const self^) safe override {
     static_assert(!__is_same(I, I), "a by_ref view holds a mutable borrow and "
                                     "can't be iterated through a shared borrow");
     return *self;
   }
-  iter_mut_type iter(self^) safe override {
+  constexpr iter_mut_type iter(self^) safe override {
     static_assert(!__is_same(I, I), "iterate a by_ref view by value");
     return *self;
   }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class A, class B>
@@ -13355,7 +13402,7 @@ impl views::zip_iterator<A, B>: iterator
   using item_type = pair<typename impl<A, iterator>::item_type,
                          typename impl<B, iterator>::item_type>;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13366,9 +13413,9 @@ impl views::zip_iterator<A, B>: make_iter {
   using iter_mut_type = views::zip_iterator<A, B>;
   using into_iter_type = views::zip_iterator<A, B>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class A, class B, class C>
@@ -13378,7 +13425,7 @@ impl views::zip3_iterator<A, B, C>: iterator
                      typename impl<B, iterator>::item_type,
                      typename impl<C, iterator>::item_type);
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13389,9 +13436,9 @@ impl views::zip3_iterator<A, B, C>: make_iter {
   using iter_mut_type = views::zip3_iterator<A, B, C>;
   using into_iter_type = views::zip3_iterator<A, B, C>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class T>
@@ -13399,7 +13446,7 @@ impl views::iota_iterator<T>: iterator
 {
   using item_type = T;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13410,9 +13457,9 @@ impl views::iota_iterator<T>: make_iter {
   using iter_mut_type = views::iota_iterator<T>;
   using into_iter_type = views::iota_iterator<T>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class T>
@@ -13420,7 +13467,7 @@ impl views::iota_from_iterator<T>: iterator
 {
   using item_type = T;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13431,9 +13478,9 @@ impl views::iota_from_iterator<T>: make_iter {
   using iter_mut_type = views::iota_from_iterator<T>;
   using into_iter_type = views::iota_from_iterator<T>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class T+>
@@ -13441,7 +13488,7 @@ impl views::repeat_iterator<T>: iterator
 {
   using item_type = T;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13452,9 +13499,9 @@ impl views::repeat_iterator<T>: make_iter {
   using iter_mut_type = views::repeat_iterator<T>;
   using into_iter_type = views::repeat_iterator<T>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class T+>
@@ -13462,7 +13509,7 @@ impl views::single_iterator<T>: iterator
 {
   using item_type = T;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13473,9 +13520,9 @@ impl views::single_iterator<T>: make_iter {
   using iter_mut_type = views::single_iterator<T>;
   using into_iter_type = views::single_iterator<T>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13483,7 +13530,7 @@ impl views::chunk_iterator<I>: iterator
 {
   using item_type = vector<typename impl<I, iterator>::item_type>;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13494,9 +13541,9 @@ impl views::chunk_iterator<I>: make_iter {
   using iter_mut_type = views::chunk_iterator<I>;
   using into_iter_type = views::chunk_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13504,7 +13551,7 @@ impl views::slide_iterator<I>: iterator
 {
   using item_type = vector<typename impl<I, iterator>::item_type>;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13515,9 +13562,9 @@ impl views::slide_iterator<I>: make_iter {
   using iter_mut_type = views::slide_iterator<I>;
   using into_iter_type = views::slide_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I, std::size_t N>
@@ -13525,7 +13572,7 @@ impl views::concat_iterator<I, N>: iterator
 {
   using item_type = typename views::concat_iterator<I, N>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13536,9 +13583,9 @@ impl views::concat_iterator<I, N>: make_iter {
   using iter_mut_type = views::concat_iterator<I, N>;
   using into_iter_type = views::concat_iterator<I, N>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I, class F>
@@ -13546,7 +13593,7 @@ impl views::transform_iterator<I, F>: iterator
 {
   using item_type = typename views::transform_iterator<I, F>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13557,9 +13604,9 @@ impl views::transform_iterator<I, F>: make_iter {
   using iter_mut_type = views::transform_iterator<I, F>;
   using into_iter_type = views::transform_iterator<I, F>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I, class P>
@@ -13569,7 +13616,7 @@ impl views::filter_iterator<I, P>: iterator
   // not to what the predicate borrows.
   using item_type = typename impl<I, iterator>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13580,9 +13627,9 @@ impl views::filter_iterator<I, P>: make_iter {
   using iter_mut_type = views::filter_iterator<I, P>;
   using into_iter_type = views::filter_iterator<I, P>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13590,7 +13637,7 @@ impl views::enumerate_iterator<I>: iterator
 {
   using item_type = typename views::enumerate_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13601,9 +13648,9 @@ impl views::enumerate_iterator<I>: make_iter {
   using iter_mut_type = views::enumerate_iterator<I>;
   using into_iter_type = views::enumerate_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13611,7 +13658,7 @@ impl views::take_iterator<I>: iterator
 {
   using item_type = typename views::take_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13622,9 +13669,9 @@ impl views::take_iterator<I>: make_iter {
   using iter_mut_type = views::take_iterator<I>;
   using into_iter_type = views::take_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13632,7 +13679,7 @@ impl views::drop_iterator<I>: iterator
 {
   using item_type = typename views::drop_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13643,9 +13690,9 @@ impl views::drop_iterator<I>: make_iter {
   using iter_mut_type = views::drop_iterator<I>;
   using into_iter_type = views::drop_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13653,7 +13700,7 @@ impl views::reverse_iterator<I>: iterator
 {
   using item_type = typename views::reverse_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13664,9 +13711,9 @@ impl views::reverse_iterator<I>: make_iter {
   using iter_mut_type = views::reverse_iterator<I>;
   using into_iter_type = views::reverse_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I, class P>
@@ -13676,7 +13723,7 @@ impl views::take_while_iterator<I, P>: iterator
   // not to what the predicate borrows.
   using item_type = typename impl<I, iterator>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13687,9 +13734,9 @@ impl views::take_while_iterator<I, P>: make_iter {
   using iter_mut_type = views::take_while_iterator<I, P>;
   using into_iter_type = views::take_while_iterator<I, P>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I, class P>
@@ -13699,7 +13746,7 @@ impl views::drop_while_iterator<I, P>: iterator
   // not to what the predicate borrows.
   using item_type = typename impl<I, iterator>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13710,9 +13757,9 @@ impl views::drop_while_iterator<I, P>: make_iter {
   using iter_mut_type = views::drop_while_iterator<I, P>;
   using into_iter_type = views::drop_while_iterator<I, P>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13720,7 +13767,7 @@ impl views::stride_iterator<I>: iterator
 {
   using item_type = typename views::stride_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13731,9 +13778,9 @@ impl views::stride_iterator<I>: make_iter {
   using iter_mut_type = views::stride_iterator<I>;
   using into_iter_type = views::stride_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13741,7 +13788,7 @@ impl views::join_iterator<I>: iterator
 {
   using item_type = typename views::join_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13752,9 +13799,9 @@ impl views::join_iterator<I>: make_iter {
   using iter_mut_type = views::join_iterator<I>;
   using into_iter_type = views::join_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I>
@@ -13762,7 +13809,7 @@ impl views::peekable_iterator<I>: iterator
 {
   using item_type = typename views::peekable_iterator<I>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13773,9 +13820,9 @@ impl views::peekable_iterator<I>: make_iter {
   using iter_mut_type = views::peekable_iterator<I>;
   using into_iter_type = views::peekable_iterator<I>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 template<class I, class S, class F>
@@ -13783,7 +13830,7 @@ impl views::scan_iterator<I, S, F>: iterator
 {
   using item_type = typename views::scan_iterator<I, S, F>::item_type;
 
-  optional<item_type> next(self^) safe override {
+  constexpr optional<item_type> next(self^) safe override {
     return self.next();
   }
 };
@@ -13794,15 +13841,15 @@ impl views::scan_iterator<I, S, F>: make_iter {
   using iter_mut_type = views::scan_iterator<I, S, F>;
   using into_iter_type = views::scan_iterator<I, S, F>;
 
-  iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
-  iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
-  into_iter_type iter(self) safe override { return self; }
+  constexpr iter_type      iter(const self^) safe override { return views::detail::copy_view(self); }
+  constexpr iter_mut_type  iter(self^) safe override { return views::detail::copy_view(^const *self); }
+  constexpr into_iter_type iter(self) safe override { return self; }
 };
 
 // init combined with each item in turn by f(accumulated, item)
 // (std::ranges::fold_left).
 template<iterator I, class T, class F>
-T fold_left(I it, T init, F f) safe {
+constexpr T fold_left(I it, T init, F f) safe {
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
         impl<I, iterator>::next(^it);
@@ -13813,7 +13860,7 @@ T fold_left(I it, T init, F f) safe {
 
 // How many items the iterator gives.
 template<iterator I>
-std::size_t count(I it) safe {
+constexpr std::size_t count(I it) safe {
   std::size_t n = 0;
   while (impl<I, iterator>::next(^it).is_some()) ++n;
   return n;
@@ -13822,7 +13869,7 @@ std::size_t count(I it) safe {
 // Whether pred is true of some item, of every item, or of none. Each stops
 // at the first item that decides it.
 template<iterator I, class P>
-bool any_of(I it, P pred) safe {
+constexpr bool any_of(I it, P pred) safe {
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
         impl<I, iterator>::next(^it);
@@ -13832,7 +13879,7 @@ bool any_of(I it, P pred) safe {
 }
 
 template<iterator I, class P>
-bool all_of(I it, P pred) safe {
+constexpr bool all_of(I it, P pred) safe {
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
         impl<I, iterator>::next(^it);
@@ -13842,13 +13889,13 @@ bool all_of(I it, P pred) safe {
 }
 
 template<iterator I, class P>
-bool none_of(I it, P pred) safe {
+constexpr bool none_of(I it, P pred) safe {
   return !any_of<I, P>(rel it, rel pred);
 }
 
 // The items collected into a vector (std::ranges::to<std::vector>).
 template<iterator I>
-vector<typename impl<I, iterator>::item_type> to_vector(I it) safe {
+constexpr vector<typename impl<I, iterator>::item_type> to_vector(I it) safe {
   vector<typename impl<I, iterator>::item_type> out{};
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
@@ -13861,7 +13908,7 @@ vector<typename impl<I, iterator>::item_type> to_vector(I it) safe {
 // The first item for which pred, given a shared borrow of the item, is true
 // (std::ranges::find_if; Rust's find).
 template<iterator I, class P>
-optional<typename impl<I, iterator>::item_type> find_if(I it, P pred) safe {
+constexpr optional<typename impl<I, iterator>::item_type> find_if(I it, P pred) safe {
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
         impl<I, iterator>::next(^it);
@@ -13877,7 +13924,7 @@ optional<typename impl<I, iterator>::item_type> find_if(I it, P pred) safe {
 // The position, counted from zero, of the first item for which pred, given
 // the item, is true (Rust's position).
 template<iterator I, class P>
-optional<std::size_t> position(I it, P pred) safe {
+constexpr optional<std::size_t> position(I it, P pred) safe {
   std::size_t i = 0;
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
@@ -13892,7 +13939,7 @@ optional<std::size_t> position(I it, P pred) safe {
 // items. Items are compared as std2's containers compare them (11), so a
 // borrow compares as what it borrows.
 template<iterator I>
-optional<typename impl<I, iterator>::item_type> min(I it) safe {
+constexpr optional<typename impl<I, iterator>::item_type> min(I it) safe {
   using item_type = typename impl<I, iterator>::item_type;
   optional<item_type> first = impl<I, iterator>::next(^it);
   if (first.is_none()) return .none;
@@ -13907,7 +13954,7 @@ optional<typename impl<I, iterator>::item_type> min(I it) safe {
 
 // The greatest item, the last of equal greatest ones (as Rust's max).
 template<iterator I>
-optional<typename impl<I, iterator>::item_type> max(I it) safe {
+constexpr optional<typename impl<I, iterator>::item_type> max(I it) safe {
   using item_type = typename impl<I, iterator>::item_type;
   optional<item_type> first = impl<I, iterator>::next(^it);
   if (first.is_none()) return .none;
@@ -13924,7 +13971,7 @@ optional<typename impl<I, iterator>::item_type> max(I it) safe {
 // of several; or greatest, the last of several (Rust's min_by_key and
 // max_by_key). key is called again for every comparison.
 template<iterator I, class K>
-optional<typename impl<I, iterator>::item_type> min_by_key(I it, K key) safe
+constexpr optional<typename impl<I, iterator>::item_type> min_by_key(I it, K key) safe
 requires detail::safe_on_element<K, typename impl<I, iterator>::item_type>
 {
   using item_type = typename impl<I, iterator>::item_type;
@@ -13941,7 +13988,7 @@ requires detail::safe_on_element<K, typename impl<I, iterator>::item_type>
 }
 
 template<iterator I, class K>
-optional<typename impl<I, iterator>::item_type> max_by_key(I it, K key) safe
+constexpr optional<typename impl<I, iterator>::item_type> max_by_key(I it, K key) safe
 requires detail::safe_on_element<K, typename impl<I, iterator>::item_type>
 {
   using item_type = typename impl<I, iterator>::item_type;
@@ -13984,11 +14031,11 @@ concept summable = std::is_arithmetic_v<T> && !std::is_same_v<T, bool> &&
   !std::is_same_v<T, char32_t>;
 
 template<class T>
-T number_value(T x) safe requires std::is_arithmetic_v<T> { return x; }
+constexpr T number_value(T x) safe requires std::is_arithmetic_v<T> { return x; }
 template<class T>
-T number_value(const T^ x) safe { return *x; }
+constexpr T number_value(const T^ x) safe { return *x; }
 template<class T>
-T number_value(T^ x) safe { return *x; }
+constexpr T number_value(T^ x) safe { return *x; }
 
 } // namespace detail
 
@@ -13996,7 +14043,7 @@ T number_value(T^ x) safe { return *x; }
 // Rust's debug builds.
 template<iterator I>
   requires detail::summable<detail::number_of_t<typename impl<I, iterator>::item_type>>
-detail::number_of_t<typename impl<I, iterator>::item_type> sum(I it) safe {
+constexpr detail::number_of_t<typename impl<I, iterator>::item_type> sum(I it) safe {
   using T = detail::number_of_t<typename impl<I, iterator>::item_type>;
   T total = 0;
   while (true) {
@@ -14014,8 +14061,8 @@ detail::number_of_t<typename impl<I, iterator>::item_type> sum(I it) safe {
 }
 
 namespace detail {
-inline string_view text_of(string_view s) noexcept safe { return s; }
-inline string_view text_of(const string^ s) noexcept safe { return s.str(); }
+constexpr inline string_view text_of(string_view s) noexcept safe { return s; }
+constexpr inline string_view text_of(const string^ s) noexcept safe { return s.str(); }
 template<class T>
 concept text_item = requires(const T^ x) { text_of(*x); };
 } // namespace detail
@@ -14041,7 +14088,7 @@ string join(I it, string_view separator) safe {
 // overflows. The iterator is not advanced past the item that overflows it.
 template<iterator I>
   requires detail::summable<detail::number_of_t<typename impl<I, iterator>::item_type>>
-[[nodiscard]] optional<detail::number_of_t<typename impl<I, iterator>::item_type>> checked_sum(I it) safe {
+[[nodiscard]] constexpr optional<detail::number_of_t<typename impl<I, iterator>::item_type>> checked_sum(I it) safe {
   using T = detail::number_of_t<typename impl<I, iterator>::item_type>;
   T total = 0;
   while (true) {
@@ -14060,7 +14107,7 @@ template<iterator I>
 
 template<iterator I>
   requires detail::summable<detail::number_of_t<typename impl<I, iterator>::item_type>>
-[[nodiscard]] optional<detail::number_of_t<typename impl<I, iterator>::item_type>> checked_product(I it) safe {
+[[nodiscard]] constexpr optional<detail::number_of_t<typename impl<I, iterator>::item_type>> checked_product(I it) safe {
   using T = detail::number_of_t<typename impl<I, iterator>::item_type>;
   T total = 1;
   while (true) {
@@ -14081,7 +14128,7 @@ template<iterator I>
 // panics.
 template<iterator I>
   requires detail::summable<detail::number_of_t<typename impl<I, iterator>::item_type>>
-detail::number_of_t<typename impl<I, iterator>::item_type> product(I it) safe {
+constexpr detail::number_of_t<typename impl<I, iterator>::item_type> product(I it) safe {
   using T = detail::number_of_t<typename impl<I, iterator>::item_type>;
   T total = 1;
   while (true) {
@@ -14102,32 +14149,32 @@ namespace detail {
 
 // Adds one item to a container being collected by to<C>.
 template<class T>
-void collect_into(vector<T>^ out, T x) safe { out.push_back(rel x); }
+constexpr void collect_into(vector<T>^ out, T x) safe { out.push_back(rel x); }
 template<class T>
-void collect_into(deque<T>^ out, T x) safe { out.push_back(rel x); }
+constexpr void collect_into(deque<T>^ out, T x) safe { out.push_back(rel x); }
 template<class K, class Less>
-void collect_into(set<K, Less>^ out, K x) safe { out.insert(rel x); }
+constexpr void collect_into(set<K, Less>^ out, K x) safe { out.insert(rel x); }
 template<class K, class Less>
-void collect_into(flat_set<K, Less>^ out, K x) safe { out.insert(rel x); }
+constexpr void collect_into(flat_set<K, Less>^ out, K x) safe { out.insert(rel x); }
 template<class K, class Hash>
-void collect_into(unordered_set<K, Hash>^ out, K x) safe { out.insert(rel x); }
+constexpr void collect_into(unordered_set<K, Hash>^ out, K x) safe { out.insert(rel x); }
 template<class K, class V, class Less>
-void collect_into(map<K, V, Less>^ out, pair<K, V> x) safe {
+constexpr void collect_into(map<K, V, Less>^ out, pair<K, V> x) safe {
   out.insert(rel x.first, rel x.second);
 }
 template<class K, class V, class Less>
-void collect_into(flat_map<K, V, Less>^ out, pair<K, V> x) safe {
+constexpr void collect_into(flat_map<K, V, Less>^ out, pair<K, V> x) safe {
   out.insert(rel x.first, rel x.second);
 }
 template<class K, class V, class Hash>
-void collect_into(unordered_map<K, V, Hash>^ out, pair<K, V> x) safe {
+constexpr void collect_into(unordered_map<K, V, Hash>^ out, pair<K, V> x) safe {
   out.insert(rel x.first, rel x.second);
 }
-inline void collect_into(string^ out, char32_t c) safe { out.push(c); }
-inline void collect_into(string^ out, string_view s) safe { out.append(s); }
+constexpr inline void collect_into(string^ out, char32_t c) safe { out.push(c); }
+constexpr inline void collect_into(string^ out, string_view s) safe { out.append(s); }
 
 template<class C, class T>
-void collect_into(C^ out, T x) safe {
+constexpr void collect_into(C^ out, T x) safe {
   static_assert(!__is_same(C, C),
                 "to<C> makes a vector, deque, set, flat_set or unordered_set of the items, "
                 "a map, flat_map or unordered_map from pairs, or a string from characters "
@@ -14144,7 +14191,7 @@ void collect_into(C^ out, T x) safe {
 // repeated key's later value wins), or appended to a string from
 // characters or string views.
 template<class C, iterator I>
-C to(I it) safe {
+constexpr C to(I it) safe {
   C out{};
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
@@ -14187,7 +14234,7 @@ struct collect_type<basic_string, T> {
 // A container of borrows has to be made this way, so that its borrows keep
 // the lifetimes of the items.
 template<template<class...> class C, iterator I>
-typename detail::collect_type<C, typename impl<I, iterator>::item_type>::type to(I it) safe {
+constexpr typename detail::collect_type<C, typename impl<I, iterator>::item_type>::type to(I it) safe {
   typename detail::collect_type<C, typename impl<I, iterator>::item_type>::type out{};
   while (true) {
     optional<typename impl<I, iterator>::item_type> x =
@@ -14398,7 +14445,7 @@ bool display_element(const T^ x, string^ out) safe {
 
 // The items of an iterator over shared borrows, between open and close.
 template<class T, class I>
-bool display_items(I items, char32_t open, char32_t close, string^ out) safe {
+constexpr bool display_items(I items, char32_t open, char32_t close, string^ out) safe {
   if (!out.try_push(open)) return false;
   bool first = true;
   while (true) {
@@ -14412,7 +14459,7 @@ bool display_items(I items, char32_t open, char32_t close, string^ out) safe {
 }
 
 template<class K, class V, class I>
-bool display_entries(I entries, string^ out) safe {
+constexpr bool display_entries(I entries, string^ out) safe {
   if (!out.try_push(U'{')) return false;
   bool first = true;
   while (true) {
@@ -14429,7 +14476,7 @@ bool display_entries(I entries, string^ out) safe {
 }
 
 template<class T>
-bool display_slice(const [T; dyn]^ s, string^ out) safe {
+constexpr bool display_slice(const [T; dyn]^ s, string^ out) safe {
   return display_items<T>(slice_iterator<const T>(s), U'[', U']', out);
 }
 
@@ -14452,7 +14499,7 @@ inline bool append_fraction(std::int64_t n, std::size_t places, string^ out) saf
 
 // Adds the next element of a tuple, unless an earlier one ran out of memory.
 template<class T>
-void display_next(const T^ x, bool^ first, bool^ ok, string^ out) safe {
+constexpr void display_next(const T^ x, bool^ first, bool^ ok, string^ out) safe {
   if (!*ok) return;
   if (!*first && !out.try_append(string_view(", "))) {
     *ok = false;
@@ -14463,7 +14510,7 @@ void display_next(const T^ x, bool^ first, bool^ ok, string^ out) safe {
 }
 
 template<class... Ts>
-bool display_tuple(const (Ts...,)^ t, string^ out) safe {
+constexpr bool display_tuple(const (Ts...,)^ t, string^ out) safe {
   if (!out.try_push(U'(')) return false;
   bool first = true;
   bool ok = true;
@@ -14480,94 +14527,94 @@ bool display_tuple(const (Ts...,)^ t, string^ out) safe {
 
 template<display T, std::size_t N>
 impl [T; N] : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<[T; N]>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<[T; N]>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_slice<T>(self, out);
   }
 };
 
 template<display T>
 impl vector<T> : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<vector<T>>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<vector<T>>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_slice<T>(self.slice(), out);
   }
 };
 
 template<display T>
 impl deque<T> : display {
-  void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<deque<T>>(self, out); }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override { detail::fmt_or_panic<deque<T>>(self, out); }
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_items<T>(self.iter(), U'[', U']', out);
   }
 };
 
 template<display K, class Less>
 impl set<K, Less> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<set<K, Less>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_items<K>(self.iter(), U'{', U'}', out);
   }
 };
 
 template<display K, class Less>
 impl flat_set<K, Less> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<flat_set<K, Less>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_items<K>(self.iter(), U'{', U'}', out);
   }
 };
 
 template<display K, class Hash>
 impl unordered_set<K, Hash> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<unordered_set<K, Hash>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_items<K>(self.iter(), U'{', U'}', out);
   }
 };
 
 template<display K, display V, class Less>
 impl map<K, V, Less> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<map<K, V, Less>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_entries<K, V>(self.iter(), out);
   }
 };
 
 template<display K, display V, class Less>
 impl flat_map<K, V, Less> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<flat_map<K, V, Less>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_entries<K, V>(self.iter(), out);
   }
 };
 
 template<display K, display V, class Hash>
 impl unordered_map<K, V, Hash> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<unordered_map<K, V, Hash>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_entries<K, V>(self.iter(), out);
   }
 };
 
 template<display T1, display T2>
 impl pair<T1, T2> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<pair<T1, T2>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return out.try_push(U'(') &&
            detail::display_element<T1>(^const self->first, ^*out) &&
            out.try_append(string_view(", ")) &&
@@ -14578,10 +14625,10 @@ impl pair<T1, T2> : display {
 
 template<display... Ts>
 impl (Ts...,) : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<(Ts...,)>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return detail::display_tuple<Ts...>(self, out);
   }
 };
@@ -14589,10 +14636,10 @@ impl (Ts...,) : display {
 // some(value) or none.
 template<display T>
 impl optional<T> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<optional<T>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return match (*self) {
       .some(^const x) => out.try_append(string_view("some(")) &&
                          detail::display_element<T>(x, ^*out) && out.try_push(U')');
@@ -14604,10 +14651,10 @@ impl optional<T> : display {
 // ok(value) or err(error).
 template<display T, display E>
 impl expected<T, E> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<expected<T, E>>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     return match (*self) {
       .ok(^const x) => out.try_append(string_view("ok(")) &&
                        detail::display_element<T>(x, ^*out) && out.try_push(U')');
@@ -14657,13 +14704,13 @@ struct date_time
            self.nanosecond < 1000000000;
   }
 
-  bool operator==(self, date_time rhs) noexcept safe { return self.cmp(rhs) == ordering::equal; }
-  bool operator<(self, date_time rhs) noexcept safe { return self.cmp(rhs) == ordering::less; }
-  bool operator<=(self, date_time rhs) noexcept safe { return self.cmp(rhs) != ordering::greater; }
-  bool operator>(self, date_time rhs) noexcept safe { return self.cmp(rhs) == ordering::greater; }
-  bool operator>=(self, date_time rhs) noexcept safe { return self.cmp(rhs) != ordering::less; }
+  constexpr bool operator==(self, date_time rhs) noexcept safe { return self.cmp(rhs) == ordering::equal; }
+  constexpr bool operator<(self, date_time rhs) noexcept safe { return self.cmp(rhs) == ordering::less; }
+  constexpr bool operator<=(self, date_time rhs) noexcept safe { return self.cmp(rhs) != ordering::greater; }
+  constexpr bool operator>(self, date_time rhs) noexcept safe { return self.cmp(rhs) == ordering::greater; }
+  constexpr bool operator>=(self, date_time rhs) noexcept safe { return self.cmp(rhs) != ordering::less; }
 
-  ordering cmp(self, date_time rhs) noexcept safe {
+  constexpr ordering cmp(self, date_time rhs) noexcept safe {
     [std::int32_t; 7] a { self.year, self.month, self.day, self.hour, self.minute, self.second, self.nanosecond };
     [std::int32_t; 7] b { rhs.year, rhs.month, rhs.day, rhs.hour, rhs.minute, rhs.second, rhs.nanosecond };
     for (std::size_t i = 0; i < 7; ++i) {
@@ -14717,7 +14764,7 @@ inline bool append_digits(std::int64_t n, std::size_t width, string^ out) safe {
 } // namespace detail
 
 // The date and time in UTC of a point of the system clock.
-inline date_time to_utc(time_point<system_clock> t) noexcept safe {
+constexpr inline date_time to_utc(time_point<system_clock> t) noexcept safe {
   const std::int64_t day_ns = 86400000000000;
   std::int64_t ns = t.time_since_epoch().count();
   std::int64_t days = ns / day_ns;
@@ -14739,7 +14786,7 @@ namespace detail {
 
 // The point of the system clock at a date and time offset seconds ahead of
 // UTC, if there is one.
-inline optional<time_point<system_clock>> time_at_offset(date_time d, std::int64_t offset) noexcept safe {
+constexpr inline optional<time_point<system_clock>> time_at_offset(date_time d, std::int64_t offset) noexcept safe {
   if (!d.is_valid()) return .none;
   std::int64_t seconds = days_from_date(d.year, d.month, d.day) * 86400 +
                          d.hour * 3600 + d.minute * 60 + d.second - offset;
@@ -14763,12 +14810,12 @@ inline optional<time_point<system_clock>> time_at_offset(date_time d, std::int64
 
 // The point of the system clock at a date and time in UTC: none if it isn't
 // valid, or is outside the years 1677 to 2262 that a time_point can hold.
-inline optional<time_point<system_clock>> from_utc(date_time d) noexcept safe {
+constexpr inline optional<time_point<system_clock>> from_utc(date_time d) noexcept safe {
   return detail::time_at_offset(d, 0);
 }
 
 // The day of the week of a date, for a valid one.
-inline weekday weekday_of(date_time d) noexcept safe {
+constexpr inline weekday weekday_of(date_time d) noexcept safe {
   std::int64_t days = detail::days_from_date(d.year, d.month, d.day);
   std::int64_t n = (days % 7 + 11) % 7;
   return static_cast<weekday>(static_cast<unsigned char>(n));
@@ -14779,7 +14826,7 @@ inline weekday weekday_of(date_time d) noexcept safe {
 // offset such as +01:00, which is taken off to give UTC. A space or a small
 // letter t may separate the two. None for anything else, a leap second
 // included.
-inline optional<time_point<system_clock>> parse_utc(string_view text) safe {
+constexpr inline optional<time_point<system_clock>> parse_utc(string_view text) safe {
   const [char; dyn]^ s = text.slice();
   std::size_t n = text.size();
   auto digits = [s, n](std::size_t at, std::size_t count) safe -> std::int32_t {
@@ -14834,10 +14881,10 @@ inline optional<time_point<system_clock>> parse_utc(string_view text) safe {
 // As RFC 3339 writes it, 2026-12-24T10:30:00Z, with as many digits of a
 // fraction as it has.
 impl chrono::date_time : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<chrono::date_time>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     std::int64_t year = self->year;
     if (year < 0) {
       if (!out.try_push(U'-')) return false;
@@ -14854,21 +14901,21 @@ impl chrono::date_time : display {
 };
 
 impl chrono::time_point<chrono::system_clock> : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     chrono::date_time d = chrono::to_utc(*self);
     impl<chrono::date_time, display>::fmt(^const d, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     chrono::date_time d = chrono::to_utc(*self);
     return impl<chrono::date_time, display>::try_fmt(^const d, out);
   }
 };
 
 impl chrono::weekday : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<chrono::weekday>(self, out);
   }
-  [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
+  [[nodiscard]] constexpr bool try_fmt(const self^, string^ out) safe override {
     [string_view; 7] names { "Sunday", "Monday", "Tuesday", "Wednesday",
                              "Thursday", "Friday", "Saturday" };
     std::size_t i = static_cast<std::size_t>(*self);
@@ -14879,7 +14926,7 @@ impl chrono::weekday : display {
 // The number and the largest unit it is at least one of, exactly: 1.5s, 20ms,
 // 100ns (as Rust's Duration prints).
 impl chrono::duration : display {
-  void fmt(const self^, string^ out) safe override {
+  constexpr void fmt(const self^, string^ out) safe override {
     detail::fmt_or_panic<chrono::duration>(self, out);
   }
   [[nodiscard]] bool try_fmt(const self^, string^ out) safe override {
