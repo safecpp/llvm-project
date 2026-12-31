@@ -251,6 +251,12 @@ void Sema::CheckSafeCxxFunctionDefinition(FunctionDecl *FD, Stmt *Body) {
   if (FD->isImplicit() || FD->isInvalidDecl() ||
       (getCurFunction() && getCurFunction()->hasUnrecoverableErrorOccurred()))
     return;
+  // After a fatal error, which reaching the error limit is, templates are no
+  // longer instantiated and no error is reported, so a body that looks
+  // correct can hold expressions that were never given a type. Nothing found
+  // in it could be reported either.
+  if (Diags.hasFatalErrorOccurred())
+    return;
   if (hasUncompilableErrorOccurred()) {
     // An error in the declaration, such as a return type whose lifetime
     // can't be inferred, comes before the body's error trap.
