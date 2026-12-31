@@ -255,8 +255,11 @@ class Tidy:
 
     def command(self, check, file, flags):
         # The compiler stops at 20 errors unless told otherwise, and an error
-        # past the ones it reports gets no fix.
-        command = [self.tidy, f"-checks=-*,{check}", "--extra-arg=-ferror-limit=0"] + flags
+        # past the ones it reports gets no fix. Its guesses at a misspelled
+        # name ("did you mean") come with fix-its too, which would rewrite
+        # code that has an error of its own; they are turned off.
+        command = [self.tidy, f"-checks=-*,{check}", "--extra-arg=-ferror-limit=0",
+                   "--extra-arg=-fno-spell-checking"] + flags
         if self.header_filter:
             command.append("-header-filter=" + self.header_filter)
         if self.extra is None:

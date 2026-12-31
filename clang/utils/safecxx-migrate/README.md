@@ -139,5 +139,7 @@ include it are ready, which is a person's decision.
   that other files can call: the calls are out of its reach. The check
   reports these.
 - A file that doesn't compile as plain C++ before the run can't be fixed.
+  The compiler's guesses at a misspelled name ("did you mean") are never
+  applied, so such a file is left with its error.
 - If clang-tidy crashes on a file, that file may have fixes missing. The run
   goes on and lists the file at the end.

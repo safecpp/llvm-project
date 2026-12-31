@@ -2400,6 +2400,100 @@ static bool getWrittenTokenRange(Sema &S, const Stmt *St, SourceLocation &Begin,
          SM.isWrittenInSameFile(Begin, End);
 }
 
+/// Whether \p St, or an expression directly in it, has an error. Where the
+/// tokens of such an expression begin and end is not reliable.
+static bool hasErrors(const Stmt *St) {
+  if (const auto *E = dyn_cast<Expr>(St))
+    return E->containsErrors();
+  return llvm::any_of(St->children(), [](const Stmt *Child) {
+    return Child && hasErrors(Child);
+  });
+}
+
+/// The token written before \p Loc that is not a comment.
+static std::optional<Token> getTokenBefore(Sema &S, SourceLocation Loc) {
+  // Lexer::findPreviousToken gives no token when a comment comes before,
+  // so comments are asked for and stepped over here.
+  while (std::optional<Token> Before = Lexer::findPreviousToken(
+             Loc, S.getSourceManager(), S.getLangOpts(),
+             /*IncludeComments=*/true)) {
+    if (!Before->is(tok::comment))
+      return Before;
+    Loc = Before->getLocation();
+  }
+  return std::nullopt;
+}
+
+/// The spelling of \p Tok if it is a word, a keyword or a name; else empty.
+static StringRef getWord(const Token &Tok) {
+  if (Tok.is(tok::raw_identifier))
+    return Tok.getRawIdentifier();
+  if (Tok.isAnnotation() || Tok.isLiteral())
+    return StringRef();
+  if (const IdentifierInfo *II = Tok.getIdentifierInfo())
+    return II->getName();
+  return StringRef();
+}
+
+/// Where the expression that begins at \p Begin is written to begin. 'mut',
+/// 'cpy' and 'rel' before an expression are not in its range, and an
+/// 'unsafe' goes before them: 'unsafe { mut v.clear(); }'.
+static SourceLocation getBeginWithOperandKeywords(Sema &S,
+                                                  SourceLocation Begin) {
+  while (std::optional<Token> Before = getTokenBefore(S, Begin)) {
+    StringRef Word = getWord(*Before);
+    if (Word != "mut" && Word != "cpy" && Word != "rel")
+      break;
+    Begin = Before->getLocation();
+  }
+  return Begin;
+}
+
+/// Whether \p Begin, where the condition of \p Parent begins, is where a
+/// condition is written to begin: after the '(' of an 'if', 'while' or
+/// 'switch', or the first ';' of a 'for'. A condition that had an error can
+/// be missing its first tokens.
+static bool conditionBeginsAsWritten(Sema &S, SourceLocation Begin,
+                                     const Stmt *Parent) {
+  std::optional<Token> Before = getTokenBefore(S, Begin);
+  if (!Before)
+    return false;
+  if (isa<ForStmt>(Parent))
+    return Before->is(tok::semi);
+  SourceLocation LParen;
+  if (const auto *If = dyn_cast<IfStmt>(Parent))
+    LParen = If->getLParenLoc();
+  else if (const auto *While = dyn_cast<WhileStmt>(Parent))
+    LParen = While->getLParenLoc();
+  else if (const auto *Switch = dyn_cast<SwitchStmt>(Parent))
+    LParen = Switch->getLParenLoc();
+  return Before->is(tok::l_paren) && Before->getLocation() == LParen;
+}
+
+/// Whether a statement can begin at \p Begin: what is written before it ends
+/// a statement or opens one's body.
+static bool statementCanBeginAt(Sema &S, SourceLocation Begin) {
+  std::optional<Token> Before = getTokenBefore(S, Begin);
+  if (!Before)
+    return false;
+  if (Before->isOneOf(tok::l_brace, tok::r_brace, tok::semi, tok::r_paren,
+                      tok::colon))
+    return true;
+  const SourceManager &SM = S.getSourceManager();
+  auto [File, Offset] = SM.getDecomposedLoc(Before->getLocation());
+  // The '=>' of a match arm, which is the two tokens '=' and '>'.
+  if (Before->is(tok::greater) && Offset > 0 &&
+      SM.getBufferData(File)[Offset - 1] == '=')
+    return true;
+  // After a preprocessor directive, as the first statement under an '#if'
+  // is, what comes before in the file says nothing.
+  StringRef Text = SM.getBufferData(File).take_front(Offset);
+  if (Text.substr(Text.rfind('\n') + 1).ltrim(" \t").starts_with("#"))
+    return true;
+  StringRef Word = getWord(*Before);
+  return Word == "else" || Word == "do";
+}
+
 /// Fix-its that put \p Op, an unsafe operation in a function body, in an
 /// unsafe region:
 /// - 'unsafe { x = *p; }' around the expression, declaration or return
@@ -2421,7 +2515,10 @@ getUnsafeBlockFixIt(Sema &S, const ParentMap &Parents, const Stmt *Op,
         IsArm |= M->getArmBody(I) == Cur;
     if (IsArm || isPlainCondition(Cur, Parent)) {
       SourceLocation Begin = Cur->getBeginLoc();
-      if (Begin.isInvalid() || Begin.isMacroID())
+      if (Begin.isInvalid() || Begin.isMacroID() || hasErrors(Cur))
+        return std::nullopt;
+      Begin = getBeginWithOperandKeywords(S, Begin);
+      if (!IsArm && !conditionBeginsAsWritten(S, Begin, Parent))
         return std::nullopt;
       Wrapped = Cur;
       return UnsafeRegionFixIt{IsArm ? UnsafeRegionFixIt::MatchArm
@@ -2432,10 +2529,13 @@ getUnsafeBlockFixIt(Sema &S, const ParentMap &Parents, const Stmt *Op,
     Cur = Parent;
     Parent = Parents.getParent(Cur);
   }
-  if (!Parent || !(isa<Expr, DeclStmt, ReturnStmt>(Cur)))
+  if (!Parent || !(isa<Expr, DeclStmt, ReturnStmt>(Cur)) || hasErrors(Cur))
     return std::nullopt;
   SourceLocation Begin, End;
   if (!getWrittenTokenRange(S, Cur, Begin, End))
+    return std::nullopt;
+  Begin = getBeginWithOperandKeywords(S, Begin);
+  if (!statementCanBeginAt(S, Begin))
     return std::nullopt;
   SourceLocation After;
   if (isa<DeclStmt>(Cur))
@@ -2474,7 +2574,7 @@ getUnsafeMemInitializerFixIt(const FunctionDecl *FD, const Stmt *Op,
         !containsStmt(Init->getInit(), Op))
       continue;
     SourceLocation Begin = Init->getSourceRange().getBegin();
-    if (Begin.isInvalid() || Begin.isMacroID())
+    if (Begin.isInvalid() || Begin.isMacroID() || hasErrors(Init->getInit()))
       return std::nullopt;
     Wrapped = Init->getInit();
     return UnsafeRegionFixIt{UnsafeRegionFixIt::MemInitializer,
