@@ -3597,23 +3597,23 @@ public:
   constexpr time_point() noexcept safe : since_epoch_() { }
   constexpr explicit time_point(duration since_epoch) noexcept safe : since_epoch_(since_epoch) { }
 
-  duration time_since_epoch(self) noexcept safe { return self.since_epoch_; }
+  constexpr duration time_since_epoch(self) noexcept safe { return self.since_epoch_; }
 
-  duration operator-(self, time_point rhs) noexcept safe {
+  constexpr duration operator-(self, time_point rhs) noexcept safe {
     return self.since_epoch_ - rhs.since_epoch_;
   }
-  time_point operator+(self, duration d) noexcept safe {
+  constexpr time_point operator+(self, duration d) noexcept safe {
     return time_point(self.since_epoch_ + d);
   }
-  time_point operator-(self, duration d) noexcept safe {
+  constexpr time_point operator-(self, duration d) noexcept safe {
     return time_point(self.since_epoch_ - d);
   }
 
-  bool operator==(self, time_point rhs) noexcept safe { return self.since_epoch_ == rhs.since_epoch_; }
-  bool operator<(self, time_point rhs) noexcept safe { return self.since_epoch_ < rhs.since_epoch_; }
-  bool operator<=(self, time_point rhs) noexcept safe { return self.since_epoch_ <= rhs.since_epoch_; }
-  bool operator>(self, time_point rhs) noexcept safe { return self.since_epoch_ > rhs.since_epoch_; }
-  bool operator>=(self, time_point rhs) noexcept safe { return self.since_epoch_ >= rhs.since_epoch_; }
+  constexpr bool operator==(self, time_point rhs) noexcept safe { return self.since_epoch_ == rhs.since_epoch_; }
+  constexpr bool operator<(self, time_point rhs) noexcept safe { return self.since_epoch_ < rhs.since_epoch_; }
+  constexpr bool operator<=(self, time_point rhs) noexcept safe { return self.since_epoch_ <= rhs.since_epoch_; }
+  constexpr bool operator>(self, time_point rhs) noexcept safe { return self.since_epoch_ > rhs.since_epoch_; }
+  constexpr bool operator>=(self, time_point rhs) noexcept safe { return self.since_epoch_ >= rhs.since_epoch_; }
 };
 
 namespace detail {
@@ -7133,7 +7133,13 @@ constexpr T abs(T a) safe {
 template<class T>
 requires(std::is_floating_point_v<T>)
 constexpr T abs(T a) noexcept safe {
-  return std::fabs(a);
+  // The builtins, which a constant expression can evaluate.
+  if constexpr (std::is_same_v<T, float>)
+    return __builtin_fabsf(a);
+  else if constexpr (std::is_same_v<T, double>)
+    return __builtin_fabs(a);
+  else
+    return static_cast<T>(__builtin_fabsl(a));
 }
 
 // The result reduced modulo 2^N, N the width of T (two's complement).
