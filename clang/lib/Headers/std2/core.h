@@ -299,10 +299,13 @@ private:
     }
   }
 
+  // The UTF-8 check, for code units held as char or as char8_t. The bytes are
+  // tested with masks and as unsigned char, so the two give the same answer.
+  template<class Unit>
   constexpr static
-  size_type verify_utf(const [char; dyn]^/a str) noexcept safe
+  size_type verify_utf8_units(const [Unit; dyn]^ str) noexcept safe
   {
-    static_assert(sizeof(char) == sizeof(char8_t));
+    static_assert(sizeof(Unit) == 1);
 
     auto const len = (*str)~length;
     size_type idx = 0;
@@ -387,24 +390,35 @@ private:
   }
 
   constexpr static
+  size_type verify_utf(const [char; dyn]^/a str) noexcept safe
+  {
+    return verify_utf8_units<char>(str);
+  }
+
+  constexpr static
   size_type verify_utf(const [char8_t; dyn]^/a str) noexcept safe
   {
-    unsafe {
-      auto const^ s = slice_from_raw_parts(
-        reinterpret_cast<char const*>((*str)~as_pointer),
-        (*str)~length);
-    }
-    return verify_utf(s);
+    return verify_utf8_units<char8_t>(str);
   }
 
   constexpr static
   size_type verify_utf(const [char16_t; dyn]^/a str) noexcept safe
   {
+    return verify_utf16_units<char16_t>(str);
+  }
+
+  // The UTF-16 check, for code units held as char16_t or as a wchar_t of that
+  // size. Each unit is read as a char16_t.
+  template<class Unit>
+  constexpr static
+  size_type verify_utf16_units(const [Unit; dyn]^ str) noexcept safe
+  {
+    static_assert(sizeof(Unit) == sizeof(char16_t));
     size_type idx = 0;
     auto const len = (*str)~length;
 
     for( ; idx < len; ) {
-      auto const c1 = str[idx];
+      auto const c1 = static_cast<char16_t>(str[idx]);
 
       if (c1 < 0xd800 || c1 >= 0xe000) {
         ++idx;
@@ -416,7 +430,7 @@ private:
         if (len - idx < 2) return idx;
 
         // trailing code point
-        if(0xdc00 != (0xfc00 & str[idx + 1])) return idx;
+        if(0xdc00 != (0xfc00 & static_cast<char16_t>(str[idx + 1]))) return idx;
 
         idx += 2;
         continue;
@@ -431,11 +445,22 @@ private:
   constexpr static
   size_type verify_utf(const [char32_t; dyn]^/a str) noexcept safe
   {
+    return verify_utf32_units<char32_t>(str);
+  }
+
+  // The UTF-32 check, for code units held as char32_t or as a wchar_t of that
+  // size. Each unit is read as a char32_t, so that a negative wchar_t is the
+  // large value it stands for.
+  template<class Unit>
+  constexpr static
+  size_type verify_utf32_units(const [Unit; dyn]^ str) noexcept safe
+  {
+    static_assert(sizeof(Unit) == sizeof(char32_t));
     size_type idx = 0;
     auto const len = (*str)~length;
 
     for ( ; idx < len; ) {
-      auto const c1 = str[idx];
+      auto const c1 = static_cast<char32_t>(str[idx]);
       if (c1 < 0xd800 || (c1 > 0xdfff && c1 <= 0x10ffff)) {
         ++idx;
         continue;
@@ -451,21 +476,10 @@ private:
   size_type verify_utf(const [wchar_t; dyn]^/a str) noexcept safe
   {
     if constexpr (sizeof(wchar_t) == 2) {
-      unsafe {
-        auto const^ s = slice_from_raw_parts(
-          reinterpret_cast<char16_t const*>((*str)~as_pointer),
-          (*str)~length) ;
-      }
-      return verify_utf(s);
+      return verify_utf16_units<wchar_t>(str);
     } else {
       static_assert(sizeof(wchar_t) == 4);
-
-      unsafe {
-        auto const^ s = slice_from_raw_parts(
-          reinterpret_cast<char32_t const*>((*str)~as_pointer),
-          (*str)~length) ;
-      }
-      return verify_utf(s);
+      return verify_utf32_units<wchar_t>(str);
     }
   }
 
@@ -513,7 +527,15 @@ public:
     // The view of an empty std2::string has a null data(), which memcmp
     // must not be given even for a length of zero.
     if (self.size() == 0) return true;
-    // The builtin, which a constant expression can evaluate.
+    // A constant expression can evaluate the builtin memcmp for one-byte
+    // code units only, so it compares the wider ones one at a time.
+    if (sizeof(value_type) != 1 && std::is_constant_evaluated()) {
+      const [value_type; dyn]^ a = self.slice();
+      const [value_type; dyn]^ b = rhs.slice();
+      for (size_type i = 0; i < (*a)~length; ++i)
+        if (a[i] != b[i]) return false;
+      return true;
+    }
     unsafe { return !__builtin_memcmp(self.data(), rhs.data(), sizeof(value_type) * self.size()); }
   }
 
