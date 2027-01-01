@@ -82,6 +82,18 @@ enum class panic_code {
   lifetime,
 };
 
+namespace detail {
+
+// What a panic calls when it happens in a constant expression, where it is
+// an error of the program being compiled. The function is not constexpr, so
+// the compiler names it in the error, and the note for the call of the panic
+// function above it shows the message.
+[[noreturn]] inline void panic_in_constant_expression() noexcept safe {
+  unsafe { __builtin_abort(); }
+}
+
+} // namespace detail
+
 ////////////////////////////////////////////////////////////////////////////////
 // __magic/magic.h
 
@@ -282,6 +294,7 @@ private:
   constexpr static
   void panic_impl(string_constant<char> msg, source_location loc = source_location::current()) safe
   {
+    if (std::is_constant_evaluated()) std2::detail::panic_in_constant_expression();
     const [char; dyn]^ text = msg.text();
 
     unsafe {
@@ -882,9 +895,10 @@ auto operator""sv2(wchar_t const* p, std::size_t len) noexcept safe -> wstring_v
 // This makes it easy for the frontend to toggle on or off panic calls on a
 // per-file basis.
 [[noreturn, safety::panic(panic_code::generic)]]
-inline void panic(
+constexpr inline void panic(
   str msg, source_location loc = source_location::current()) noexcept safe
 {
+  if (std::is_constant_evaluated()) detail::panic_in_constant_expression();
   unsafe {
     fprintf(stderr,
       "%s:%d:%d\n%s\n%.*s\n",
@@ -1003,6 +1017,7 @@ struct c_text {
 constexpr inline void panic_bounds(
   str msg, source_location loc = source_location::current()) noexcept safe
 {
+  if (std::is_constant_evaluated()) detail::panic_in_constant_expression();
   unsafe {
     fprintf(stderr,
       "%s:%d:%d\n%s\n%.*s\n",

@@ -689,10 +689,17 @@ namespace {
     /// Makes the cleanup do nothing: the object never came to exist.
     void disarm() { Value.setPointer(nullptr); }
 
-    bool endLifetime(EvalInfo &Info, bool RunDestructors) {
+    /// \p Jumping: the scope is left by the arm of a Safe C++ match that
+    /// returned or left a loop, from inside an expression. An object of
+    /// the scope that never came to exist, because the jump came first, has
+    /// nothing to destroy.
+    bool endLifetime(EvalInfo &Info, bool RunDestructors,
+                     bool Jumping = false) {
       if (!Value.getPointer())
         return true;
       if (RunDestructors) {
+        if (Jumping && Value.getPointer()->isAbsent())
+          return true;
         SourceLocation Loc;
         if (const ValueDecl *VD = Base.dyn_cast<const ValueDecl*>())
           Loc = VD->getLocation();
@@ -1230,8 +1237,18 @@ namespace {
       return OK;
     }
     ~ScopeRAII() {
-      if (OldStackSize != std::numeric_limits<unsigned>::max())
-        destroy(false);
+      if (OldStackSize != std::numeric_limits<unsigned>::max()) {
+        // A scope that is left without destroy() is left by a failed
+        // evaluation, whose objects are dropped unseen. It is also how the
+        // arm of a Safe C++ match that returned or left a loop leaves the
+        // expression the match is in: that is not a failure, and the
+        // objects of the scope are destroyed as the program would destroy
+        // them. If a destructor can't be evaluated, the jump is a failure
+        // after all.
+        bool Jumping = Info.CurrentCall->PendingJump != 0;
+        if (!destroy(Jumping) && Jumping)
+          Info.CurrentCall->PendingJump = 0;
+      }
       // Body moved to a static method to encourage the compiler to inline away
       // instances of this class.
       Info.CurrentCall->popTempVersion();
@@ -1247,7 +1264,9 @@ namespace {
       bool Success = true;
       for (unsigned I = Info.CleanupStack.size(); I > OldStackSize; --I) {
         if (Info.CleanupStack[I - 1].isDestroyedAtEndOf(Kind)) {
-          if (!Info.CleanupStack[I - 1].endLifetime(Info, RunDestructors)) {
+          if (!Info.CleanupStack[I - 1].endLifetime(
+                  Info, RunDestructors,
+                  /*Jumping=*/Info.CurrentCall->PendingJump != 0)) {
             Success = false;
             break;
           }
@@ -2036,9 +2055,15 @@ void CallStackFrame::describe(raw_ostream &Out) const {
 static bool EvaluateIgnoredValue(EvalInfo &Info, const Expr *E) {
   assert(!E->isValueDependent());
   APValue Scratch;
-  if (!Evaluate(Scratch, Info, E))
+  if (!Evaluate(Scratch, Info, E)) {
+    // The arm of a Safe C++ match in the expression returned or left a loop:
+    // nothing was skipped, and the statement that holds the expression ends
+    // that way.
+    if (Info.CurrentCall->PendingJump)
+      return false;
     // We don't need the value, but we might have skipped a side effect here.
     return Info.noteSideEffect();
+  }
   return true;
 }
 
