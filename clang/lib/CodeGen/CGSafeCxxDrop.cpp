@@ -382,11 +382,12 @@ struct SafeCxxBindingPartialDestroy final : EHScopeStack::Cleanup {
   Address Addr;
   QualType Ty;
   RawAddress Active;
-  CodeGenFunction::SafeCxxSubobjectFlags MemberFlags;
-  SafeCxxBindingPartialDestroy(
-      Address Addr, QualType Ty, RawAddress Active,
-      const CodeGenFunction::SafeCxxSubobjectFlags &MemberFlags)
-      : Addr(Addr), Ty(Ty), Active(Active), MemberFlags(MemberFlags) {}
+  // The flags stay with the function, found by the binding: the cleanup
+  // stack moves its cleanups as raw memory, so a cleanup can't own a vector.
+  const BindingDecl *Binding;
+  SafeCxxBindingPartialDestroy(Address Addr, QualType Ty, RawAddress Active,
+                               const BindingDecl *Binding)
+      : Addr(Addr), Ty(Ty), Active(Active), Binding(Binding) {}
   void Emit(CodeGenFunction &CGF, Flags) override;
 };
 } // namespace
@@ -523,7 +524,7 @@ static void emitSafeCxxDestroyOwned(CodeGenFunction &CGF, Address A, QualType T,
 }
 
 void SafeCxxBindingPartialDestroy::Emit(CodeGenFunction &CGF, Flags) {
-  SafeCxxDropNode Root(MemberFlags);
+  SafeCxxDropNode Root(CGF.getSafeCxxBindingFieldDropFlags(Binding));
   llvm::BasicBlock *DestroyBB = CGF.createBasicBlock("binding.rest.destroy");
   llvm::BasicBlock *ContBB = CGF.createBasicBlock("binding.rest.destroyed");
   CGF.Builder.CreateCondBr(CGF.Builder.CreateLoad(Active, "binding.partly"),
@@ -583,7 +584,7 @@ void CodeGenFunction::pushSafeCxxBindingPartialDestroy(const BindingDecl *BD) {
   Builder.CreateStore(Builder.getFalse(), Active);
   SafeCxxBindingPartialActive.insert_or_assign(BD, Active);
   EHStack.pushCleanup<SafeCxxBindingPartialDestroy>(NormalAndEHCleanup, Addr,
-                                                    Ty, Active, Flags);
+                                                    Ty, Active, BD);
 }
 
 bool CodeGenFunction::markSafeCxxBindingPartlyEnded(const Expr *Operand) {

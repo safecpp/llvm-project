@@ -1737,6 +1737,16 @@ public:
   /// It is activated by markSafeCxxBindingPartlyEnded.
   void pushSafeCxxBindingPartialDestroy(const BindingDecl *BD);
 
+  /// Safe C++: the drop flags of the member subobjects of \p BD's payload
+  /// that `rel` or `drp` name; empty if there are none.
+  ArrayRef<std::pair<SafeCxxSubobjectPath, RawAddress>>
+  getSafeCxxBindingFieldDropFlags(const BindingDecl *BD) const {
+    auto It = SafeCxxBindingFieldDropFlags.find(BD);
+    if (It == SafeCxxBindingFieldDropFlags.end())
+      return {};
+    return It->second;
+  }
+
   /// Safe C++: \p Operand of `rel` or `drp` is about to end a member
   /// subobject of a match binding's payload. The variable that owns the
   /// payload no longer destroys it; the binding's partial destroy cleanup

@@ -5830,12 +5830,25 @@ static bool EvaluateInitForDeclOfReferenceType(EvalInfo &Info,
   return true;
 }
 
+static bool EvaluateVarDeclAsLocal(EvalInfo &Info, const VarDecl *VD);
+
 static bool EvaluateVarDecl(EvalInfo &Info, const VarDecl *VD) {
   if (VD->isInvalidDecl())
     return false;
   // We don't need to evaluate the initializer for a static local.
   if (!VD->hasLocalStorage())
     return true;
+  return EvaluateVarDeclAsLocal(Info, VD);
+}
+
+/// Evaluates the initializer of \p VD into an object of the current frame,
+/// whatever its storage. The variables of a Safe C++ match, its operand and
+/// the holding variables of its bindings, belong to the evaluation of the
+/// match also when the match is outside every function, where they are
+/// declared with static storage.
+static bool EvaluateVarDeclAsLocal(EvalInfo &Info, const VarDecl *VD) {
+  if (VD->isInvalidDecl())
+    return false;
 
   LValue Result;
   APValue &Val = Info.CurrentCall->createTemporary(VD, VD->getType(),
@@ -9770,7 +9783,7 @@ public:
     // The operand variable is a reference to the operand, which the arms'
     // tests and bindings read.
     BlockScopeRAII MatchScope(Info);
-    if (!EvaluateDecl(Info, M->getOperandVar()))
+    if (!EvaluateVarDeclAsLocal(Info, M->getOperandVar()))
       return false;
     for (unsigned I = 0, N = M->getNumArms(); I != N; ++I) {
       SafeCxxMatchExpr::Arm Arm = M->getArm(I);
@@ -9786,7 +9799,7 @@ public:
       Arm.Pattern->collectBindings(Bindings);
       for (const BindingDecl *BD : Bindings)
         if (const VarDecl *HV = SafeCxxPattern::getHoldingVar(BD))
-          if (!EvaluateDecl(Info, HV))
+          if (!EvaluateVarDeclAsLocal(Info, HV))
             return false;
       if (Arm.Guard) {
         if (!EvaluateAsBooleanCondition(Arm.Guard, Holds, Info))
@@ -10176,6 +10189,11 @@ bool LValueExprEvaluator::VisitVarDecl(const Expr *E, const VarDecl *VD) {
         Version = CurrFrame->getCurrentTemporaryVersion(VD);
       }
     }
+  } else if (Info.CurrentCall->getCurrentTemporary(VD)) {
+    // A variable of a Safe C++ match outside every function: it has static
+    // storage, and the frame that evaluates the match holds it.
+    Frame = Info.CurrentCall;
+    Version = Frame->getCurrentTemporaryVersion(VD);
   }
 
   if (!VD->getType()->isReferenceType()) {
