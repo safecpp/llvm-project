@@ -1997,6 +1997,11 @@ void CallStackFrame::describe(raw_ostream &Out) const {
       OCE->getArg(0)->printPretty(Out, /*Helper=*/nullptr, PrintingPolicy,
                                   /*Indentation=*/0);
       Out << ".";
+    } else if (This->Designator.Invalid ||
+               This->Designator.MostDerivedType.isNull()) {
+      // The object of the call isn't known well enough to print, as after
+      // an error in the expression that names it.
+      Out << "<object>.";
     } else {
       APValue Val;
       This->moveInto(Val);

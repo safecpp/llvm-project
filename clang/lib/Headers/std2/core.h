@@ -9132,7 +9132,7 @@ struct hash;
 namespace detail {
 
 // The finishing step of SplitMix64: every input bit affects every output bit.
-inline std::size_t hash_mix(std::uint64_t x) noexcept safe {
+constexpr std::size_t hash_mix(std::uint64_t x) noexcept safe {
   x ^= x >> 30;
   x *= 0xbf58476d1ce4e5b9ull;
   x ^= x >> 27;
@@ -9143,7 +9143,7 @@ inline std::size_t hash_mix(std::uint64_t x) noexcept safe {
 
 // FNV-1a over the code units, then mixed.
 template<class CharT>
-std::size_t hash_units(const [CharT; dyn]^ units) noexcept safe {
+constexpr std::size_t hash_units(const [CharT; dyn]^ units) noexcept safe {
   std::uint64_t h = 0xcbf29ce484222325ull;
   std::size_t n = (*units)~length;
   for (std::size_t i = 0; i < n; ++i) {
@@ -9166,7 +9166,7 @@ template<class K>
 requires(std::is_integral_v<K> || std::is_enum_v<K>)
 struct hash<K>
 {
-  std::size_t operator()(self, const K^ key) noexcept safe {
+  constexpr std::size_t operator()(self, const K^ key) noexcept safe {
     return detail::hash_mix(static_cast<std::uint64_t>(*key));
   }
 };
@@ -9182,7 +9182,7 @@ struct hash<basic_string<CharT>>
 template<class CharT>
 struct hash<basic_string_view<CharT>>
 {
-  std::size_t operator()(self, const basic_string_view<CharT>^ key) noexcept safe {
+  constexpr std::size_t operator()(self, const basic_string_view<CharT>^ key) noexcept safe {
     return detail::hash_units(key.slice());
   }
 };
