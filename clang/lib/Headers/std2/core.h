@@ -7196,6 +7196,97 @@ constexpr T saturating_mul(T a, T b) noexcept safe {
   return (a < 0) != (b < 0) ? detail::integer_min<T>() : detail::integer_max<T>();
 }
 
+// The result reduced modulo 2^N, and whether the exact result didn't fit in
+// T.
+template<detail::integer T>
+constexpr (T, bool) overflowing_add(T a, T b) noexcept safe {
+  T r = 0;
+  unsafe { bool overflow = __builtin_add_overflow(a, b, &r); }
+  return (r, overflow);
+}
+
+template<detail::integer T>
+constexpr (T, bool) overflowing_sub(T a, T b) noexcept safe {
+  T r = 0;
+  unsafe { bool overflow = __builtin_sub_overflow(a, b, &r); }
+  return (r, overflow);
+}
+
+template<detail::integer T>
+constexpr (T, bool) overflowing_mul(T a, T b) noexcept safe {
+  T r = 0;
+  unsafe { bool overflow = __builtin_mul_overflow(a, b, &r); }
+  return (r, overflow);
+}
+
+template<detail::integer T>
+constexpr (T, bool) overflowing_neg(T a) noexcept safe {
+  T r = 0;
+  unsafe { bool overflow = __builtin_sub_overflow(static_cast<T>(0), a, &r); }
+  return (r, overflow);
+}
+
+// The absolute value; for the lowest value of a signed type, that value and
+// true.
+template<detail::integer T>
+constexpr (T, bool) overflowing_abs(T a) noexcept safe {
+  if (std::is_signed_v<T> && a == detail::integer_min<T>()) return (a, true);
+  return (static_cast<T>(unsigned_abs(a)), false);
+}
+
+// base to the power exp, reduced modulo 2^N, and whether the exact result
+// didn't fit in T. Anything to the power 0 is 1.
+template<detail::integer T>
+constexpr (T, bool) overflowing_pow(T base, unsigned exp) noexcept safe {
+  T r = 1;
+  bool overflow = false;
+  // Square and multiply. A square that doesn't fit is only computed when a
+  // higher bit of exp is still to come, so it is a factor of the result.
+  while (true) {
+    if (exp & 1u) {
+      unsafe { bool step = __builtin_mul_overflow(r, base, &r); }
+      overflow = overflow || step;
+    }
+    exp >>= 1;
+    if (exp == 0) break;
+    unsafe { bool square = __builtin_mul_overflow(base, base, &base); }
+    overflow = overflow || square;
+  }
+  return (r, overflow);
+}
+
+template<detail::integer T>
+constexpr T wrapping_pow(T base, unsigned exp) noexcept safe {
+  return overflowing_pow(base, exp).0;
+}
+
+template<detail::integer T>
+[[nodiscard]] constexpr optional<T> checked_pow(T base, unsigned exp) noexcept safe {
+  (T, bool) r = overflowing_pow(base, exp);
+  if (r.1) return .none;
+  return .some(r.0);
+}
+
+template<detail::integer T>
+constexpr T saturating_pow(T base, unsigned exp) noexcept safe {
+  (T, bool) r = overflowing_pow(base, exp);
+  if (!r.1) return r.0;
+  return base < 0 && (exp & 1u) ? detail::integer_min<T>() : detail::integer_max<T>();
+}
+
+template<detail::integer T>
+constexpr T pow(T base, unsigned exp) safe {
+  (T, bool) r = overflowing_pow(base, exp);
+  if (r.1) panic("pow: the result doesn't fit in the type");
+  return r.0;
+}
+
+// -1, 0 or 1: the sign of a.
+template<detail::integer T>
+constexpr T signum(T a) noexcept safe {
+  return static_cast<T>((a > 0) - (a < 0));
+}
+
 // Comparisons of the values of two integers of any types. The built-in
 // operators convert a negative number to a large unsigned one first, so that
 // -1 < 1u is false (std::cmp_less and the others).
@@ -7419,23 +7510,28 @@ constexpr int countr_zero(T x) noexcept safe {
 }
 
 // x rotated left or right by count bits; a negative count rotates the
-// other way, and any count is reduced modulo the width.
-template<detail::unsigned_integer T>
+// other way, and any count is reduced modulo the width. A signed x is
+// rotated as its bits, the sign bit like any other.
+template<detail::integer T>
 constexpr T rotl(T x, int count) noexcept safe {
+  using U = std::make_unsigned_t<T>;
   int width = static_cast<int>(sizeof(T) * 8);
   int r = count % width;
   if (r < 0) r += width;
   if (r == 0) return x;
-  return static_cast<T>(static_cast<T>(x << r) | static_cast<T>(x >> (width - r)));
+  U u = static_cast<U>(x);
+  return static_cast<T>(static_cast<U>(static_cast<U>(u << r) | static_cast<U>(u >> (width - r))));
 }
 
-template<detail::unsigned_integer T>
+template<detail::integer T>
 constexpr T rotr(T x, int count) noexcept safe {
+  using U = std::make_unsigned_t<T>;
   int width = static_cast<int>(sizeof(T) * 8);
   int r = count % width;
   if (r < 0) r += width;
   if (r == 0) return x;
-  return static_cast<T>(static_cast<T>(x >> r) | static_cast<T>(x << (width - r)));
+  U u = static_cast<U>(x);
+  return static_cast<T>(static_cast<U>(static_cast<U>(u >> r) | static_cast<U>(u << (width - r))));
 }
 
 // Whether x is a power of two (std::has_single_bit).
