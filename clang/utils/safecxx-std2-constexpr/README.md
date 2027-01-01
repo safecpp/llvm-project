@@ -22,3 +22,24 @@ containers that allocate, files, clocks and shared ownership are not.
 `constexpr` on a member of a class template makes the compiler instantiate
 it earlier, which changed an error in one of the map tests, and nothing in
 those parts could be evaluated anyway.
+
+## Which of them the tests evaluate
+
+`constexpr_coverage.py` compares the header's constexpr functions with the
+functions that constant expressions ran while the tests compiled:
+
+```sh
+lit --param constexpr_trace=$PWD/trace.txt test        # the Safe C++ suite
+clang++ -std=c++20 -fsyntax-only -Xclang -ast-dump=json \
+  -Xclang -ast-dump-filter=std2 tu.cpp > ast.json      # tu.cpp includes <std2.h>
+python3 constexpr_coverage.py ast.json <resource dir>/include/std2/core.h trace.txt --list
+```
+
+The lit parameter has every compile pass `-Xclang
+-fsafecxx-constexpr-trace=FILE`, which adds a line for each function a
+constant expression called and that returned. The script prints, for each
+part of the header, how many of its constexpr functions are among them, and
+with `--list` the ones that are not. `--fail-under PERCENT` makes it a check.
+
+A function counts when it ran to its end once. That shows it can be
+evaluated, not that each of its paths was.

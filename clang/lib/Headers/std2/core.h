@@ -6009,7 +6009,8 @@ requires(is_clone_v<T> && requires(const T^ x) { T(cpy *x); })
   if (n != (*dst)~length) panic_bounds("copy between slices of different lengths");
   if constexpr (std::is_trivially_copyable_v<T>) {
     if (n != 0)
-      unsafe { std::memcpy((*dst)~as_pointer, (*src)~as_pointer, n * sizeof(T)); }
+      // The builtin, which a constant expression can evaluate.
+      unsafe { __builtin_memcpy((*dst)~as_pointer, (*src)~as_pointer, n * sizeof(T)); }
   } else {
     for (std::size_t i = 0; i < n; ++i)
       dst[i] = cpy src[i];

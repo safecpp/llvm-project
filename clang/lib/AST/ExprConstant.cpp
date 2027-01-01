@@ -55,10 +55,12 @@
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/TargetBuiltins.h"
 #include "clang/Basic/TargetInfo.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/APFixedPoint.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/ADT/SmallBitVector.h"
@@ -2622,7 +2624,9 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
       }
     }
     for (const auto *I : RD->fields()) {
-      if (I->isUnnamedBitField())
+      // A Safe C++ phantom data member has no storage and is never given a
+      // value.
+      if (I->isUnnamedBitField() || I->isSafeCxxPhantomData())
         continue;
 
       if (!CheckEvaluationResult(CERK, Info, DiagLoc, I->getType(),
@@ -6088,6 +6092,29 @@ static bool CheckLocalVariableDeclaration(EvalInfo &Info, const VarDecl *VD) {
 static EvalStmtResult EvaluateStmtImpl(StmtResult &Result, EvalInfo &Info,
                                        const Stmt *S, const SwitchCase *Case);
 
+/// The '__next' variable of \p S if it is a Safe C++ loop over a std2
+/// iterator: such a loop declares '__iter' and '__next', and its increment is
+/// a call that gives the new value of '__next'.
+static const VarDecl *getSafeCxxIteratorForRangeNext(const CXXForRangeStmt *S) {
+  auto SingleVar = [](const DeclStmt *DS, StringRef Prefix) -> const VarDecl * {
+    const auto *VD = DS && DS->isSingleDecl()
+                         ? dyn_cast<VarDecl>(DS->getSingleDecl())
+                         : nullptr;
+    return VD && VD->getIdentifier() && VD->getName().starts_with(Prefix)
+               ? VD
+               : nullptr;
+  };
+  const VarDecl *Next = SingleVar(S->getEndStmt(), "__next");
+  if (!SingleVar(S->getBeginStmt(), "__iter") || !Next || !S->getInc())
+    return nullptr;
+  const Expr *Inc = S->getInc()->IgnoreImplicit();
+  if (!Inc->isPRValue() ||
+      Inc->getType().getCanonicalType().getUnqualifiedType() !=
+          Next->getType().getCanonicalType().getUnqualifiedType())
+    return nullptr;
+  return Next;
+}
+
 static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
                                    const Stmt *S, const SwitchCase *Case) {
   EvalStmtResult ESR = EvaluateStmtImpl(Result, Info, S, Case);
@@ -6539,6 +6566,22 @@ static EvalStmtResult EvaluateStmtImpl(StmtResult &Result, EvalInfo &Info,
       }
       if (FS->getInc()->isValueDependent()) {
         if (!EvaluateDependentExpr(FS->getInc(), Info))
+          return ESR_Failed;
+      } else if (const VarDecl *Next = getSafeCxxIteratorForRangeNext(FS)) {
+        // A loop over a std2 iterator: the increment is '__iter.next()',
+        // whose value takes the place of '__next'. An old value with a
+        // destructor isn't followed.
+        const Expr *Inc = FS->getInc()->IgnoreImplicit();
+        APValue *Slot = Info.CurrentCall->getCurrentTemporary(Next);
+        if (!Slot || Next->getType().isDestructedType()) {
+          Info.FFDiag(Inc);
+          return ESR_Failed;
+        }
+        LValue NextLV;
+        NextLV.set({Next, Info.CurrentCall->Index,
+                    Info.CurrentCall->getCurrentTemporaryVersion(Next)});
+        FullExpressionRAII IncScope(Info);
+        if (!EvaluateInPlace(*Slot, Info, NextLV, Inc) || !IncScope.destroy())
           return ESR_Failed;
       } else {
         // Increment: ++__begin
@@ -7391,12 +7434,63 @@ static void TryInstantiateFunctionBeforeCall(const FunctionDecl *FD,
 }
 
 /// Evaluate a function call.
+/// For -fsafecxx-constexpr-trace: adds a line for \p Callee, which a
+/// constant expression called and which returned, the first time this
+/// process sees it. The line is where the function is declared, as
+/// 'file:line:column', and its name. A function made from a template is
+/// reported where the template is, so every specialization is one line.
+static void traceSafeCxxConstexprCall(EvalInfo &Info,
+                                      const FunctionDecl *Callee) {
+  const std::string &Path = Info.getLangOpts().SafeCxxConstexprTrace;
+  if (Path.empty() || Info.checkingPotentialConstantExpression())
+    return;
+  static llvm::StringSet<> Seen;
+  PresumedLoc Loc = Info.Ctx.getSourceManager().getPresumedLoc(
+      Info.Ctx.getSourceManager().getExpansionLoc(Callee->getLocation()));
+  if (Loc.isInvalid())
+    return;
+  std::string Line = (Twine(Loc.getFilename()) + ":" + Twine(Loc.getLine()) +
+                      ":" + Twine(Loc.getColumn()) + "\t" +
+                      Callee->getQualifiedNameAsString() + "\n")
+                         .str();
+  if (!Seen.insert(Line).second)
+    return;
+  // Several compilers may add to one file: each line is one write.
+  std::error_code EC;
+  llvm::raw_fd_ostream Out(Path, EC, llvm::sys::fs::CD_OpenAlways,
+                           llvm::sys::fs::FA_Write, llvm::sys::fs::OF_Append);
+  if (!EC) {
+    Out.SetUnbuffered();
+    Out << Line;
+  }
+}
+
+static bool HandleFunctionCallImpl(SourceLocation CallLoc,
+                                   const FunctionDecl *Callee,
+                                   const LValue *ObjectArg, const Expr *E,
+                                   ArrayRef<const Expr *> Args, CallRef Call,
+                                   const Stmt *Body, EvalInfo &Info,
+                                   APValue &Result, const LValue *ResultSlot);
+
 static bool HandleFunctionCall(SourceLocation CallLoc,
                                const FunctionDecl *Callee,
                                const LValue *ObjectArg, const Expr *E,
                                ArrayRef<const Expr *> Args, CallRef Call,
                                const Stmt *Body, EvalInfo &Info,
                                APValue &Result, const LValue *ResultSlot) {
+  if (!HandleFunctionCallImpl(CallLoc, Callee, ObjectArg, E, Args, Call, Body,
+                              Info, Result, ResultSlot))
+    return false;
+  traceSafeCxxConstexprCall(Info, Callee);
+  return true;
+}
+
+static bool HandleFunctionCallImpl(SourceLocation CallLoc,
+                                   const FunctionDecl *Callee,
+                                   const LValue *ObjectArg, const Expr *E,
+                                   ArrayRef<const Expr *> Args, CallRef Call,
+                                   const Stmt *Body, EvalInfo &Info,
+                                   APValue &Result, const LValue *ResultSlot) {
   if (!Info.CheckCallLimit(CallLoc))
     return false;
 
@@ -7478,12 +7572,30 @@ static bool HandleConstructorCall(const Expr *E, const LValue &This,
          CallScope.destroy();
 }
 
+static bool HandleConstructorCallImpl(const Expr *E, const LValue &This,
+                                      CallRef Call,
+                                      const CXXConstructorDecl *Definition,
+                                      EvalInfo &Info, APValue &Result,
+                                      bool IsCompleteClass);
+
 /// Evaluate a constructor call.
 static bool HandleConstructorCall(const Expr *E, const LValue &This,
                                   CallRef Call,
                                   const CXXConstructorDecl *Definition,
                                   EvalInfo &Info, APValue &Result,
                                   bool IsCompleteClass) {
+  if (!HandleConstructorCallImpl(E, This, Call, Definition, Info, Result,
+                                 IsCompleteClass))
+    return false;
+  traceSafeCxxConstexprCall(Info, Definition);
+  return true;
+}
+
+static bool HandleConstructorCallImpl(const Expr *E, const LValue &This,
+                                      CallRef Call,
+                                      const CXXConstructorDecl *Definition,
+                                      EvalInfo &Info, APValue &Result,
+                                      bool IsCompleteClass) {
 
   SourceLocation CallLoc = E->getExprLoc();
   if (!Info.CheckCallLimit(CallLoc))

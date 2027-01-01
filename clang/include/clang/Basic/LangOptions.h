@@ -530,6 +530,10 @@ public:
   /// (-fsafecxx-port-report), or empty.
   std::string SafeCxxPortReport;
 
+  /// Safe C++: the file to add the functions that constant expressions
+  /// evaluated to (-fsafecxx-constexpr-trace), or empty.
+  std::string SafeCxxConstexprTrace;
+
   /// Safe C++: the directory to write the Polonius facts of each function
   /// that is borrow-checked into, for comparison with Polonius.
   std::string SafeCxxPoloniusFacts;

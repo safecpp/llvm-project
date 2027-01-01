@@ -2139,6 +2139,13 @@ def fsafecxx_port_report_EQ : Joined<["-"], "fsafecxx-port-report=">,
            "feature is on: whether it can be ported to Rust and why not, its "
            "signature in Rust terms, and what it calls">,
   MarshallingInfoString<LangOpts<"SafeCxxPortReport">>;
+def fsafecxx_constexpr_trace_EQ : Joined<["-"], "fsafecxx-constexpr-trace=">,
+  Visibility<[CC1Option]>, MetaVarName<"<file>">,
+  HelpText<"Safe C++: add to <file> a line for each function that a "
+           "constant expression called and that returned: where it is "
+           "declared and its name. For measuring which constexpr functions "
+           "the tests evaluate">,
+  MarshallingInfoString<LangOpts<"SafeCxxConstexprTrace">>;
 def fsafecxx_polonius_facts_EQ : Joined<["-"], "fsafecxx-polonius-facts=">,
   Visibility<[CC1Option]>, MetaVarName<"<dir>">,
   HelpText<"Safe C++: write the Polonius input facts of each function that is "
