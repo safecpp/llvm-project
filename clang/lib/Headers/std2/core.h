@@ -7274,11 +7274,41 @@ constexpr T saturating_pow(T base, unsigned exp) noexcept safe {
   return base < 0 && (exp & 1u) ? detail::integer_min<T>() : detail::integer_max<T>();
 }
 
+// base to the power exp. It panics when the result doesn't fit in T, and
+// when exp is negative. The exponent can be of any integer type, and an int
+// has an overload of its own: a call without 'std2::' also finds the pow of
+// <cmath>, which in some standard libraries takes any two arithmetic types
+// and returns a double, and for pow(2, 10) that one is an exact match. The
+// overload for int is the more specialized of the two, so it is chosen. An
+// exponent of another type than int or unsigned is ambiguous there, which
+// is an error and not a silent choice of the floating-point function.
 template<detail::integer T>
 constexpr T pow(T base, unsigned exp) safe {
   (T, bool) r = overflowing_pow(base, exp);
   if (r.1) panic("pow: the result doesn't fit in the type");
   return r.0;
+}
+
+template<detail::integer T>
+constexpr T pow(T base, int exp) safe {
+  if (exp < 0) panic("pow: the exponent is negative");
+  return pow(base, static_cast<unsigned>(exp));
+}
+
+template<detail::integer T, detail::integer E>
+constexpr T pow(T base, E exp) safe {
+  if constexpr (std::is_signed_v<E>) {
+    if (exp < 0) panic("pow: the exponent is negative");
+  }
+  // An exponent above the range of unsigned is replaced by a large one that
+  // is odd or even as it is: the result is the same for the bases -1, 0 and
+  // 1, and doesn't fit for any other.
+  using U = std::make_unsigned_t<E>;
+  U wide = static_cast<U>(exp);
+  unsigned high = ~0u;
+  unsigned narrow = wide > high ? high - 1u + static_cast<unsigned>(wide & 1)
+                                : static_cast<unsigned>(wide);
+  return pow(base, narrow);
 }
 
 // -1, 0 or 1: the sign of a.
