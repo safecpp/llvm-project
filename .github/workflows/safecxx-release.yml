@@ -356,17 +356,24 @@ jobs:
           cp -r clang/utils/safecxx-adapter-kit clang/utils/safecxx-migrate \
             clang/utils/safecxx-progress clang/utils/safecxx-unsafe-audit \
             "$PACKAGE/share/safecxx/"
-          7z a -tzip -bso0 "$PACKAGE.zip" "$PACKAGE"
-          sha256sum "$PACKAGE.zip" > "$PACKAGE.zip.sha256"
-          ls -lh "$PACKAGE.zip"
+          # One solid stream with a dictionary longer than the distance
+          # between two copies of the compiler: clang++.exe, clang-cl.exe and
+          # the others are each a whole copy of clang.exe, where Linux has
+          # symbolic links, and a zip archive would hold every one of them.
+          # LZMA and two threads keep it one stream; LZMA2 with more threads
+          # cuts it into blocks that can't refer to each other.
+          7z a -t7z -m0=lzma -mx=9 -md=512m -ms=on -mmt=2 -bso0 "$PACKAGE.7z" "$PACKAGE"
+          7z t -bso0 "$PACKAGE.7z"
+          sha256sum "$PACKAGE.7z" > "$PACKAGE.7z.sha256"
+          ls -lh "$PACKAGE.7z"
 
       - name: Keep the package as an artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE }}
           path: |
-            ${{ env.PACKAGE }}.zip
-            ${{ env.PACKAGE }}.zip.sha256
+            ${{ env.PACKAGE }}.7z
+            ${{ env.PACKAGE }}.7z.sha256
           retention-days: 30
           compression-level: 0
 
