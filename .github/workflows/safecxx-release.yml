@@ -9,6 +9,10 @@
 # packages are published as the release of that name. The version is also
 # what 'clang --version' prints.
 #
+# The notes of the release are the section of SAFECXX_CHANGELOG.md for the
+# version, which safecxx-release-notes.sh prints. A run that is to publish
+# stops at once when the changelog has no such section.
+#
 # The jobs are sized for GitHub's free runners for public repositories (4
 # CPUs, 16 GB of memory, a 6 hour limit): LLVM's and Clang's test suites are
 # neither configured nor run, only the X86 target is built, and a compiler
@@ -71,6 +75,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PUBLISH: ${{ inputs.publish }}
     steps:
+      - name: Check out the changelog
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            SAFECXX_CHANGELOG.md
+            .github/workflows/safecxx-release-notes.sh
+          sparse-checkout-cone-mode: false
+
       - name: Check the version
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
@@ -80,6 +92,11 @@ jobs:
           if [ "$PUBLISH" = true ] &&
              gh release view "safecxx-v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "::error::release safecxx-v$VERSION exists already"
+            exit 1
+          fi
+          if [ "$PUBLISH" = true ] &&
+             ! sh .github/workflows/safecxx-release-notes.sh "$VERSION" > /dev/null; then
+            echo "::error::SAFECXX_CHANGELOG.md has no section for $VERSION to publish as the release notes"
             exit 1
           fi
 
@@ -402,6 +419,14 @@ jobs:
       PRERELEASE: ${{ inputs.prerelease && '--prerelease' || '' }}
       PLATFORMS: ${{ inputs.platforms }}
     steps:
+      - name: Check out the changelog
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            SAFECXX_CHANGELOG.md
+            .github/workflows/safecxx-release-notes.sh
+          sparse-checkout-cone-mode: false
+
       - name: Fetch the packages
         uses: actions/download-artifact@v4
         with:
@@ -412,9 +437,14 @@ jobs:
       - name: Publish the release
         run: |
           ls -l packages
+          {
+            echo "Safe C++ compiler, clangd, clang-tidy and clang-format for x86-64 ($PLATFORMS). Unpack the archive and run bin/clang++."
+            echo
+            sh .github/workflows/safecxx-release-notes.sh "$VERSION"
+          } > "$RUNNER_TEMP/notes.md"
           gh release create "safecxx-v$VERSION" packages/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Safe C++ $VERSION" \
-            --notes "Safe C++ compiler, clangd, clang-tidy and clang-format for x86-64 ($PLATFORMS). Unpack the archive and run bin/clang++." \
+            --notes-file "$RUNNER_TEMP/notes.md" \
             $PRERELEASE
